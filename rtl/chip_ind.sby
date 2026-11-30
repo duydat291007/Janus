@@ -1,0 +1,22 @@
+[tasks]
+prove
+
+[options]
+mode prove
+depth 10
+timeout 20000
+
+[engines]
+smtbmc bitwuzla
+
+[script]
+read -formal janus_chip_taps.v
+read -formal hart_free.v
+read -formal chip_ind.sv
+prep -top chip_ind
+
+[files]
+janus_chip_taps.v
+hart_free.v
+chip_ind.sv
+chip_taps.vh

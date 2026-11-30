@@ -39,8 +39,12 @@ CAN proof showed was needed. That chip was laid out locally with the same
 flow, at a placement density of 40% instead of 45% so that it routes in
 normal time, with clean checks and the gate-level test passing. On GitHub,
 at fb666c7, it passed the full Tiny Tapeout flow: layout in 1 h 55 min,
-precheck and gate-level test. The chip has not changed since, and the flow
-passed again at 0e32b0b.
+precheck and gate-level test, and again at 0e32b0b. Since then the chip has
+changed once more: a read of an empty receive queue no longer pops a byte
+that arrives during the read, which the whole-chip proof found. That chip
+was laid out locally with the same flow: clean DRC, antenna and LVS, setup
+slack 12.79 ns and hold slack 0.110 ns. It has not yet been through the flow
+on GitHub.
 Everything below was checked in simulation or by formal proof.
 
 - UART, SPI, I2C, 1-Wire and CAN base frames run end to end through the host port,
@@ -149,6 +153,18 @@ Everything below was checked in simulation or by formal proof.
   instructions and 3 role-dependent ones. It has no address
   filter, no IN transfers and no enumeration, and it has run in simulation only.
   The record is in `KILL_TEST.md`.
+- The chip around the harts is proven as well: the host port, program memory,
+  hart registers, both queues, pin rotation and outputs, for any hart
+  behaviour and a host that keeps the datasheet's timing. A monitor that
+  knows only SPI mode 0 and the frame formats checks every bit the chip
+  sends back. Building it found a bug, now fixed: a read of an empty receive
+  queue could pop a byte that arrived during the read, and the host never
+  saw it.
+- The netlist the layout ends with is proven equivalent to the Verilog, tick
+  for tick from reset, for any inputs. LVS shows the layout is that netlist,
+  so every proof here holds for what is fabricated, down to the cells, whose
+  functions come from the library. Where the Verilog reads an undefined CRC
+  bit (a width of 0 or over 16), the netlist reads bit (width - 1) mod 16.
 - Any hart can be an adversary that sends one chosen bit wrong. Sweeping that
   over every bit of a CAN frame and a USB transaction found three bugs, now
   fixed, and shows what the other harts catch: every CAN fault, and every USB
@@ -182,6 +198,10 @@ bash prove_i2c.sh
 bash prove_can.sh
 bash prove_can_arb.sh
 bash prove_usb.sh
+bash prove_chip_ind.sh  # the chip around the harts
+bash sim_chip_ind.sh    # its harness, with a random host and random harts
+bash equiv_netlist.sh NETLIST   # a layout's netlist against the Verilog
+bash mutate_equiv.sh            # then planted bugs in that netlist
 bash sim_uart.sh        # the UART proof's harness, simulated on random inputs
 bash final_check.sh     # every planted-bug set and proof task
 bash chip.sh synth

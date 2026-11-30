@@ -2164,3 +2164,180 @@ again. Every chip change is now laid out locally first.
 
 The combined design then passed the whole flow on GitHub: layout in 119
 minutes, precheck and the gate-level test.
+
+## The chip around the harts, proven
+
+### The proof
+
+Every protocol proof runs real harts, but stops at the hart's ports: the
+host port, the program memory, the hart registers, the queues and the pin
+rotation were outside them all, checked only by simulation. `rtl/chip_ind.sv`
+proves them, by k-induction, on the chip's own `src/janus_chip.v`.
+
+Each hart is replaced by `rtl/hart_free.v`, whose outputs are free on every
+tick, so the claims hold whatever the harts do. It keeps one thing of the
+real hart: `pc_sel` is always the one-hot of `pc`, as `janus_hart.v` sets
+both from the same register. The free Yosys frontend has no hierarchical
+references, so `rtl/gen_chip_taps.py` writes a copy of the chip with output
+ports added that carry internal signals out. Every edit is an insertion; the
+script stops unless every character of the source survives in order.
+
+A monitor watches the host's three pins through two flops, as any receiver
+on `clk` must, and knows only SPI mode 0 and the frame formats in the header
+of `src/janus_chip.v`. From those it predicts what each frame must do and
+what the chip must send back. Two numbers are free: W, the program word
+watched, and U, the hart whose registers and queues are watched, so the
+claims cover every word and both harts. One entry of each of U's queues,
+chosen freely, is followed from the tick it is queued to the tick it leaves.
+
+Claims:
+
+- PROG: a program word changes only through a `10` frame addressed to it,
+  two ticks after its last byte, and then holds d3 d2 d1 d0.
+- REGS: a `2h` frame sets role, address, open-drain mask, rotation or start
+  address from its low byte, or hands the hart one configuration write of
+  all 16 bits, register 11 as 6. Nothing else changes them; 12 to 15 do
+  nothing.
+- CTRL: a `30` frame sets run 0, run 1 and loopback; a stopped hart is held
+  in reset.
+- TX: a `4h` frame queues {ctl, data} unless the queue is full and not
+  popped that tick, or cleared that tick. The hart sees a 16-entry FIFO:
+  entries in order, `tx_valid` when one waits, its pops and clears taking
+  effect on the tick it makes them.
+- RX: every byte a hart hands over enters its queue in order, the second
+  lane's a tick after the first, unless the queue is full, which sets the
+  sticky overflow flag. A `5h` frame returns the next entry for each byte
+  after the first, or 0 if there is none, and an entry leaves only once it
+  has been sent.
+- READ: `6h` returns the violation count, then the flags; `7h` the pc, then
+  {role, 00, state} and the program word at the pc, all taken on one tick;
+  any other frame returns 0. MISO holds each bit across the host's SCK rise.
+- PINS: hart pin i is chip pin i + rotation, both ways; a pin is pulled low
+  for a 0, driven high for a 1 unless its open-drain bit is set, released
+  otherwise; with loopback the harts read what they drive. Each hart fetches
+  the program word at its pc.
+- OUT: `uo_out` is {0, 0, run 1, run 0, arbitration lost, a violation, data
+  waiting, MISO}.
+
+Assumed, the host's rules from the datasheet: SCK holds each level 4 ticks
+at least (clk/8); MOSI and CS change only while SCK is low; the chip is reset
+only while CS has been high 3 ticks, and CS falls 8 ticks after reset at the
+soonest. And of the watched hart: the tick after it hands over a byte on its
+second lane, it hands over nothing. A hart hands bytes over as a byte ends on
+the wire, and no byte ends a tick after another.
+
+Further assertions tie the monitor to the chip's frame registers, the ghost
+queues to the FIFOs' pointers and memories, and the expected MISO byte to
+the shift register, and make the claims inductive. The proof closes at depth
+10 in under a minute with Bitwuzla.
+
+### Fix: a read of an empty queue lost the next byte
+
+The harness simulation found it before the solver ran. Each dummy byte of a
+`5h` frame returns the head of the queue, taken as the byte before it ends,
+and pops the queue as it ends itself. When the queue was empty the chip sent
+0, as documented, but if the hart received a byte while that 0 was going
+out, the pop at its end took the new byte, which the host never saw. A host
+reading while traffic still arrives, as `chip.read(1, 16)` does, lost bytes
+without any sign. In the simulation it happened in reads that met an
+arriving byte, and every failure began on that tick.
+
+The fix is one flip-flop: `rd_full`, set with each byte taken for the host,
+records whether it was an entry, and the pop at the end of the byte happens
+only if it was. An empty queue now reads 0 and gives up nothing. With the
+fix the same reads come out right and every assertion holds.
+
+Cost at synthesis: one flip-flop and 78 cells, 0.24 % of the area (325,851
+to 326,649 square micrometres). Lint gives the same 21 warnings as before.
+
+Laid out locally with the same LibreLane version, PDK and settings as the
+Tiny Tapeout action, next to the last layout of the chip before the fix:
+
+| | Before the fix | With `rd_full` |
+|---|---|---|
+| Utilisation | 32.7 % | 33.0 % |
+| Route DRC, Magic DRC, antenna, LVS | 0, 0, 0, 0 | 0, 0, 0, 0 |
+| Setup slack, slow corner | 11.42 ns | 12.79 ns |
+| Hold slack | 0.104 ns | 0.110 ns |
+| Max slew and max cap warnings | 40 and 0 | 47 and 1 |
+
+The layout took 81 minutes.
+
+### Checks
+
+- The proof closes in 35 seconds.
+- The harness simulation (`rtl/sim_chip_ind.sh`): 16 runs, 16,000 frames
+  of every kind, cut short, run long and garbled, with resets, and 347,676
+  MISO bits checked against the monitor; 7 reads met an arriving byte, the
+  case of the fix, and all came out right.
+- Planted bugs (`rtl/mutate_chip_ind.sh`): 49 of 51 break the proof, 40 of
+  them already in simulation. They cover the host port's timing and frame
+  decoding, the program memory, every register, both queues, the reads, the
+  pins and the outputs, the hart stand-in's one kept rule, and each of the
+  host's rules weakened in turn. The two that survive are expected: MOSI
+  holds from the tick before SCK rises until SCK falls, so sampling it a
+  tick early, or the monitor reading it a tick late, sees the same bit.
+- With the fix: chip scenarios 70 of 70 with 1,028 byte checks, the queue
+  test, 29 of 29 chip planted bugs, cocotb 6 of 6 and the FPGA tests 5 of 5.
+
+### The netlist is the Verilog
+
+Every proof above is about the Verilog. The chip is made from the netlist
+the flow builds from it, after synthesis, placement, the clock tree, hold
+buffers and routing. `rtl/equiv_netlist.sh` proves that netlist, the
+layout's `final/nl` from a local run with the Tiny Tapeout settings,
+equivalent to the Verilog tick for tick. LVS already shows the layout is
+that netlist. What is left unchecked is each cell itself: its function is
+taken from the library's description of it.
+
+It pairs the state of the two designs and then proves the pairing:
+
+- 3,834 flip-flops and latches in the netlist. 3,824 keep a Verilog name
+  on their output net, if not always the register's own: the start register
+  is `u1.hart.reset_pc` there, and `rot[0]` is `back[0]`. Both designs go to
+  Yosys's JSON, where a net's aliases share bit numbers, so either name finds
+  the register.
+- 78 Verilog registers synthesis merged into a twin with the same inputs
+  (the hart's `pc_r` and `pc`), and 16 it removed as constant. The check
+  merges them the same way. 43 unread bits are left free.
+- The 10 netlist bits with no name are paired by their values: the two
+  designs run side by side from reset on random host traffic and programs.
+  Eight are flip-flops that reset to 1, which the netlist keeps inverted
+  (`cs_s`, `sel[0]`, the `lose_to` fields); the check rewrites each into the
+  same circuit storing the true value.
+- A miter then runs both on the same free inputs, and SymbiYosys proves by
+  k-induction that every pair and every output agrees on every tick,
+  started from any state in which the pairs are equal, as reset leaves them.
+  Reset and every input are free throughout. Undefined values are tracked
+  as X, and no paired Verilog register is ever X. A wrong pairing cannot
+  pass: the proof would fail.
+
+The proof takes 2 minutes, the whole check 6.
+
+#### Finding: an undefined CRC bit
+
+The Verilog reads `crc[c_width - 1]` (`janus_hart.v`, in the CRC update and
+in sending a CRC bit). The CRC register has 16 bits and the width field 5,
+so for a width of 0 or 17 to 31 the read is undefined. The hart makes it
+whenever bit stuffing is on, so also at width 0, the width after reset. The
+netlist reads bit (width - 1) modulo 16 there; a check that it reads 0
+fails at once. The check therefore uses a copy of the hart that reads
+modulo 16 (`janus_hart_defined.v`, made by sed from the source). Any defined
+value refines an undefined one, so a netlist equal to the copy implements
+the Verilog. Writing the width, or turning stuffing on, restarts the CRC,
+so nothing depends on it once a width of 1 to 16 is set. The CAN and USB
+programs, the two with a CRC, set it before they turn stuffing on.
+
+The first version of the check assumed a width of 1 to 16 instead. That
+ruled out reset, since reset sets the width to 0, and with it every program
+that uses no CRC. A planted bug found it: a flip-flop given the wrong reset
+value passed. The check now assumes nothing but the equal start.
+
+#### Planted bugs
+
+`rtl/mutate_equiv.sh` plants one bug at a time in the paired netlist: a
+logic gate turned into its dual in the next value of the command byte, the
+bit count, a hart's pc and its one-hot copy, a CRC bit, an inverted
+`lose_to` flip-flop, a receive queue entry, MISO and an output enable; a
+program memory latch's write enable; and two reset values, one on an
+inverted flip-flop. All 12 break the proof.

@@ -17,6 +17,7 @@
 //                         harts leave reset already watching the right line.
 //   4h ctl data           push a transmit entry (ctl 0 data, 1 STOP, 2 RESTART)
 //   5h xx xx ...          read received bytes; each dummy byte returns one
+//                         (0 when the queue is empty, which takes nothing)
 //   6h xx xx              read violation count, then status flags
 //   7h xx xx xx xx xx xx  read where hart h stands: its program counter, then
 //                         {role, 00, state}, then the instruction word it is
@@ -198,6 +199,7 @@ module tt_um_duydat291007_janus (
     reg [2:0]  bits;
     reg [2:0]  index;
     reg        miso, reload;
+    reg        rd_full;            // the byte going out of a 5h frame is a queue entry
     reg [7:0]  a0, b0, b1, b2;
     reg        run0, run1, loopback;
 
@@ -209,7 +211,7 @@ module tt_um_duydat291007_janus (
     wire prog_we = byte_done && index == 3'd5 && cmd[7:4] == 4'h1;
     wire reg_we = byte_done && index == 3'd3 && cmd[7:4] == 4'h2;
     wire tx_we = byte_done && index == 3'd2 && cmd[7:4] == 4'h4;
-    wire rx_rd = byte_done && index != 0 && cmd[7:4] == 4'h5;
+    wire rx_rd = byte_done && index != 0 && cmd[7:4] == 4'h5 && rd_full;
 
     wire [7:0] line, low0, low1, high0, high1, head0, head1, viol0, viol1, flags0, flags1;
     wire       empty0, empty1;
@@ -299,6 +301,7 @@ module tt_um_duydat291007_janus (
             miso <= 0;
             miso_sr <= 0;
             reload <= 0;
+            rd_full <= 0;
             run0 <= 0;
             run1 <= 0;
             loopback <= 0;
@@ -313,7 +316,10 @@ module tt_um_duydat291007_janus (
             reload <= 0;
           end else begin
             reload <= 0;
-            if (reload) miso_sr <= rd_head;
+            if (reload) begin
+                miso_sr <= rd_head;
+                rd_full <= h ? !empty1 : !empty0;
+            end
             if (sck_rise) begin
                 shift <= in_byte;
                 bits <= bits + 1'b1;
@@ -337,7 +343,10 @@ module tt_um_duydat291007_janus (
                 // What the next byte reads back.
                 miso_sr <= 8'd0;
                 if (op == 4'h5) begin
-                    if (index == 0) miso_sr <= rd_head;
+                    if (index == 0) begin
+                        miso_sr <= rd_head;
+                        rd_full <= h ? !empty1 : !empty0;
+                    end
                     else reload <= 1'b1;   // the FIFO moves on this tick
                 end
                 if (op == 4'h6) begin
