@@ -40,7 +40,7 @@ module janus_hart (
 );
 `ifdef CHIP_SIM
     // In simulation (tb_chip_ind.v): random outputs, at rates that keep the
-    // queues moving, and the second-lane rule chip_ind.sv assumes.
+    // queues moving.
     reg [7:0] f_oe = 0, f_ov = 0, f_push_data = 0, f_push_data2 = 0, f_viol = 0;
     reg [5:0] f_pc = 0;
     reg       f_tx_pop = 0, f_tx_clear = 0, f_rx_push = 0, f_seen_push = 0, f_seen_push2 = 0;
@@ -61,13 +61,12 @@ module janus_hart (
         f_arb_lost <= {$random} % 200 == 0;
         f_tx_pop <= {$random} % (16 >> busy) == 0;
         f_tx_clear <= {$random} % 400 == 0;
-        if (f_seen_push2) {f_rx_push, f_seen_push, f_seen_push2} <= 3'b000;
-        else begin
-            // A byte every 4 ticks when busy, every 64 or 256, or none.
-            f_rx_push <= busy != 0 && {$random} % (4 << (2 * (3 - busy))) == 0;
-            f_seen_push <= busy != 0 && {$random} % (8 << (2 * (3 - busy))) == 0;
-            f_seen_push2 <= busy != 0 && {$random} % (8 << (2 * (3 - busy))) == 0;
-        end
+        // A byte every 4 ticks when busy, every 64 or 256, or none. When busy,
+        // now and then both lanes on two ticks running, which loses a byte.
+        f_rx_push <= busy != 0 && {$random} % (4 << (2 * (3 - busy))) == 0;
+        f_seen_push <= busy != 0 && {$random} % (8 << (2 * (3 - busy))) == 0;
+        f_seen_push2 <= busy != 0 && {$random} % (8 << (2 * (3 - busy))) == 0;
+        if (busy == 3 && {$random} % 64 == 0) {f_seen_push, f_seen_push2} <= 2'b11;
     end
 `else
     (* anyseq *) wire [7:0] f_oe, f_ov, f_push_data, f_push_data2, f_viol;

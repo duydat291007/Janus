@@ -122,7 +122,7 @@ module janus_unit (
     reg        pending_valid;
     wire       direct = rx_push || seen_push;
     wire       rx_in = direct || pending_valid;
-    wire [7:0] rx_din = direct ? push_data : pending;
+    wire [7:0] rx_din = pending_valid ? pending : push_data;  // the oldest byte first
 
     janus_hart hart (
         .clk(clk), .por(por), .rst(!run), .wire_in(in), .oe(oe), .ov(ov),
@@ -168,10 +168,16 @@ module janus_unit (
             end
             if (rx_in && rx_full && !rx_pop) overflow <= 1'b1;
             // A witness can see two lanes in one tick. The second waits a tick.
-            if (seen_push2) begin
+            // The queue takes one byte a tick, the oldest: a byte handed over
+            // while one waits takes its place, and a third has no room, which
+            // counts as an overflow.
+            if (pending_valid && direct) begin
+                pending <= push_data;
+                if (seen_push2) overflow <= 1'b1;
+            end else if (seen_push2) begin
                 pending <= push_data2;
                 pending_valid <= 1'b1;
-            end else if (!direct) pending_valid <= 1'b0;
+            end else pending_valid <= 1'b0;
         end
     end
 endmodule

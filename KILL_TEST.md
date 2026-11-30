@@ -2204,9 +2204,11 @@ Claims:
   popped that tick, or cleared that tick. The hart sees a 16-entry FIFO:
   entries in order, `tx_valid` when one waits, its pops and clears taking
   effect on the tick it makes them.
-- RX: every byte a hart hands over enters its queue in order, the second
-  lane's a tick after the first, unless the queue is full, which sets the
-  sticky overflow flag. A `5h` frame returns the next entry for each byte
+- RX: every byte a hart hands over enters its queue in order, one a tick,
+  oldest first. The second lane's byte waits a tick, as does a main-lane
+  byte that finds one waiting; a second-lane byte that comes with it has no
+  room and is lost. A full queue or a lost byte sets the sticky overflow
+  flag. A `5h` frame returns the next entry for each byte
   after the first, or 0 if there is none, and an entry leaves only once it
   has been sent.
 - READ: `6h` returns the violation count, then the flags; `7h` the pc, then
@@ -2222,9 +2224,9 @@ Claims:
 Assumed, the host's rules from the datasheet: SCK holds each level 4 ticks
 at least (clk/8); MOSI and CS change only while SCK is low; the chip is reset
 only while CS has been high 3 ticks, and CS falls 8 ticks after reset at the
-soonest. And of the watched hart: the tick after it hands over a byte on its
-second lane, it hands over nothing. A hart hands bytes over as a byte ends on
-the wire, and no byte ends a tick after another.
+soonest. Nothing is assumed of what the harts do. (The first version
+assumed that a hart hands over nothing the tick after a second-lane byte; it
+is false, see "The hart's side of the seam" below.)
 
 Further assertions tie the monitor to the chip's frame registers, the ghost
 queues to the FIFOs' pointers and memories, and the expected MISO byte to
@@ -2341,3 +2343,110 @@ bit count, a hart's pc and its one-hot copy, a CRC bit, an inverted
 `lose_to` flip-flop, a receive queue entry, MISO and an output enable; a
 program memory latch's write enable; and two reset values, one on an
 inverted flip-flop. All 12 break the proof.
+
+### The hart's side of the seam
+
+The chip proof replaces each hart with `rtl/hart_free.v`, whose outputs are
+free, and first took two rules of the real hart on trust: `pc_sel` is the
+one-hot of `pc`, and the tick after a hart hands over a byte on its second
+lane, it hands over nothing. `rtl/hart_seams.sv` puts the real
+`janus_hart.v` under the solver with every input free on every tick,
+including the instruction word, so any program, host writes, pins and
+resets.
+
+The first rule holds. Both outputs are set from the same register, to 0 and
+its one-hot at reset, and the proof closes at depth 4 in 5 seconds.
+`rtl/mutate_hart_seams.sh` plants 3 bugs (the one-hot a step ahead, reset to
+0, `pc` held while the hart is held in reset); all 3 break it.
+
+The second rule is false. The solver found a counterexample in 8 ticks, and
+another each time one was ruled out. In every one a witness acts as an
+owner. The party table makes party 3 "mine" for the witness, so a program
+that names `WITNESS` as the owner of the clock, a lane, or a `set` or `bits`
+pin makes the witness drive it:
+
+- A witness that owns a push-pull clock with a dwell of 1 runs a whole
+  clocked bit in one tick, so with 1-bit bytes on two lanes it hands over
+  two bytes every tick.
+- A witness that owns lane 1 drives it, reads back a 0, loses arbitration to
+  `lose_to` 0, and as role 0 owns the clock in the same tick; the next byte
+  ends a tick later.
+
+Ruling those out in the program is not enough: a byte in progress reads the
+fields of the current program word, and the host may rewrite that word
+while the hart runs. The solver found that too.
+
+The chip took one byte a tick into the receive queue and held a second-lane
+byte for the next tick, so two such ticks in a row went wrong. A byte
+handed over while one waited went in ahead of the older one; and a
+second-lane byte with it overwrote the one waiting, which was lost without
+setting the overflow flag. The datasheet said "A witness never drives a
+pin", true only of programs that never make it an owner. No program here
+does, and `docs/ISA.md` now says so.
+
+### Fix: the receive queue takes bytes oldest first
+
+The fix is in the chip, so that the chip proof needs nothing of what the
+harts do:
+
+```verilog
+wire [7:0] rx_din = pending_valid ? pending : push_data;  // the oldest byte first
+...
+if (pending_valid && direct) begin
+    pending <= push_data;
+    if (seen_push2) overflow <= 1'b1;
+end else if (seen_push2) begin
+    pending <= push_data2;
+    pending_valid <= 1'b1;
+end else pending_valid <= 1'b0;
+```
+
+The byte waiting goes in first; a byte handed over with it waits in its
+place; a third has no room and sets the sticky overflow flag, as a full
+queue does. The chip behaves as before unless a hart hands over a byte the
+tick after a second-lane byte, and every case of that the solver found
+needs a witness as an owner. The rule stays in `rtl/hart_seams.sv` as a
+second task, `lane`, which shows the counterexample (expect FAIL).
+
+The chip proof now assumes nothing of the harts but `pc_sel`, which the
+proof above covers. Its RX claim states what the fix does. The harness
+simulation's random harts hand over bytes on any tick, both lanes at once
+now and then, and the proof fails on the chip before the fix, at depth 2.
+
+Cost at synthesis: 130 square micrometres, 0.04 % (326,649 to 326,779), and
+no flip-flop. Lint gives the same 21 warnings.
+
+Laid out locally with the Tiny Tapeout settings, in about 90 minutes, next
+to the layout with the first fix alone:
+
+| | With `rd_full` | With this fix too |
+|---|---|---|
+| Utilisation | 33.0 % | 32.9 % |
+| Route DRC, Magic DRC, LVS | 0, 0, 0 | 0, 0, 0 |
+| Antenna violations | 0 | 1, at 1.03 times the limit |
+| Setup slack, slow corner | 12.79 ns | 12.87 ns |
+| Hold slack | 0.110 ns | 0.107 ns |
+| Max slew and max cap warnings | 47 and 1 | 56 and 1 |
+
+The antenna violation is on one Metal3 net, 205 against a limit of 200, into
+the enables of program memory latches in word 15: not the logic that
+changed, but placement and routing moved with it. The flow's antenna repair
+left it: 167 nets were over the limit before repair, against 165 in the
+layout before, which repair cleared entirely.
+
+### Checks with both fixes
+
+- The chip proof closes in 36 seconds, with no assumption about the
+  harts.
+- The harness simulation: 16 runs, 16,000 frames and 347,951 MISO bits
+  checked; 19 reads met an arriving byte, and 11,783 bytes were lost to a
+  full wait, each flagged.
+- Planted bugs: 53 of 55 break the chip proof, 45 in simulation. Four new
+  ones are in the receive path (the old order, a newer byte not kept, a
+  waiting byte dropped, a lost byte not flagged) and one in the monitor. The
+  same two survive as before.
+- Chip scenarios 70 of 70 with 1,028 byte checks, the queue test, 29 of 29
+  chip planted bugs, cocotb 6 of 6, the FPGA tests 5 of 5.
+- The new layout's netlist is equivalent to the Verilog: all 3,834
+  flip-flops and latches paired, the proof in 3 minutes, the whole check in
+  9. All 12 planted netlist bugs break it.

@@ -19,7 +19,7 @@ module tb_chip_ind;
     reg [5:0] W = 0;
     integer   seed, seed0, want, trace, i, n, len, op, k;
     integer   ticks = 0, frames = 0, bytes = 0, bits_checked = 0, w_writes = 0, reg_writes = 0;
-    integer   tx_taken = 0, tx_seen = 0, rx_read = 0, rx_followed = 0, overflows = 0, resets = 0;
+    integer   tx_taken = 0, tx_seen = 0, rx_read = 0, rx_followed = 0, overflows = 0, resets = 0, lost = 0;
     integer   aborts = 0, races = 0;
     reg [7:0] f [0:31];
 
@@ -44,6 +44,7 @@ module tb_chip_ind;
         if (dut.r_pop) rx_read = rx_read + 1;
         if (dut.r_trk && dut.r_gone) rx_followed = rx_followed + 1;
         if (dut.d_valid && !dut.r_take && !dut.g_ovf) overflows = overflows + 1;
+        if (dut.g_lost) lost = lost + 1;
         // A read of a byte sent as empty, with an entry arrived since.
         if (dut.ev_read && dut.m_cmd[0] == U && !dut.m_shown && dut.rc != 0) begin
             races = races + 1;
@@ -192,9 +193,9 @@ module tb_chip_ind;
             if ({$random(seed)} % 300 == 0) reset_chip;
         end
         hold(20);
-        $display("OK seed %0d W %0d U %0d frames %0d bytes %0d bits %0d word_writes %0d reg_writes %0d tx_taken %0d tx_followed %0d rx_read %0d rx_followed %0d overflows %0d resets %0d aborts %0d races %0d ticks %0d",
+        $display("OK seed %0d W %0d U %0d frames %0d bytes %0d bits %0d word_writes %0d reg_writes %0d tx_taken %0d tx_followed %0d rx_read %0d rx_followed %0d overflows %0d resets %0d aborts %0d races %0d ticks %0d lost %0d",
                  seed0, W, U, frames, bytes, bits_checked, w_writes, reg_writes, tx_taken, tx_seen,
-                 rx_read, rx_followed, overflows, resets, aborts, races, ticks);
+                 rx_read, rx_followed, overflows, resets, aborts, races, ticks, lost);
         $finish;
     end
 endmodule

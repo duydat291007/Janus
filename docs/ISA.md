@@ -31,7 +31,8 @@ role ("mine"); otherwise it listens.
 | 2 | `ALL` | every role except the witness |
 | 3 | `WITNESS` | the witness |
 
-A witness never drives a pin. It samples every bit, checks constants, and logs
+A witness drives a pin only where a program names `WITNESS` as its owner,
+which no program here does. It samples every bit, checks constants, and logs
 every byte the program stores, so a correct program is also a correct protocol
 checker.
 

@@ -31,11 +31,9 @@
 //   - SCK holds each level 4 ticks at least: it runs at clk/8 or slower;
 //   - MOSI and CS change only while SCK is low, never on the tick it rises;
 //   - the chip leaves reset at the start, and is reset again only while CS
-//     has been high 3 ticks; CS falls 8 ticks after reset at the soonest;
-// and of hart U:
-//   - the tick after it hands over a byte on its second lane (seen_push2) it
-//     hands over nothing. A hart hands over bytes as a byte ends on the wire,
-//     and no byte ends one tick after another.
+//     has been high 3 ticks; CS falls 8 ticks after reset at the soonest.
+// Of the harts, only that pc_sel is the one-hot of pc, as hart_free.v builds
+// it; hart_seams.sv proves that of the real hart.
 //
 // Claims (W and U free, so for every word and both harts):
 //   PROG   a program word changes only through a 10 frame addressed to it, on
@@ -53,9 +51,11 @@
 //          tick. The hart sees the queue as a 16-entry FIFO: entries in order,
 //          tx_valid when one is waiting, its pops and clears taking effect on
 //          the tick it makes them.
-//   RX     every byte hart h hands over enters its receive queue in order, the
-//          second lane's a tick after the first, unless the queue is full,
-//          which sets the sticky overflow flag. A 5h frame reads the queue:
+//   RX     every byte hart h hands over enters its receive queue in order,
+//          one a tick, oldest first. The second lane's byte waits a tick, and
+//          so does a main-lane byte that finds a byte waiting; a second-lane
+//          byte that comes with it has no room and is lost. A full queue or a
+//          lost byte sets the sticky overflow flag. A 5h frame reads the queue:
 //          each byte after the first returns the next entry, or 0 if there is
 //          none, and an entry leaves the queue only when it has been sent.
 //   READ   each byte after the first of a 6h frame returns hart h's violation
@@ -256,10 +256,15 @@ module chip_ind (input clk);
     // ------------------------------------------------------------------
     // RX: hart U's receive queue. The hart pushes; the host's reads pop.
     wire       u_direct = tu[T_U_RX_PUSH] || tu[T_U_SEEN_PUSH];
-    reg        g_pv;               // a second-lane byte waits a tick
+    // Bytes handed over in a tick, oldest first: the one waiting, the main
+    // lane's, the second lane's. The queue is offered the first, the next
+    // waits a tick, and a third is lost and counts as an overflow.
+    wire       u_push2 = tu[T_U_SEEN_PUSH2];
+    reg        g_pv;               // a byte waits a tick
     reg  [7:0] g_pend;
-    wire       d_valid = u_direct || g_pv;
-    wire [7:0] d_val = u_direct ? tu[T_U_PUSH_DATA +: 8] : g_pend;
+    wire       d_valid = g_pv || u_direct;
+    wire [7:0] d_val = g_pv ? g_pend : tu[T_U_PUSH_DATA +: 8];
+    wire       g_lost = g_pv && u_direct && u_push2;
     reg  [4:0] rc;
     reg        r_trk;
     reg  [3:0] r_pos;
@@ -274,10 +279,11 @@ module chip_ind (input clk);
         if (por) begin
             g_pv <= 0; g_pend <= 0; rc <= 0; r_trk <= 0; r_pos <= 0; r_val <= 0; g_ovf <= 0;
         end else begin
-            g_pv <= tu[T_U_SEEN_PUSH2];
-            if (tu[T_U_SEEN_PUSH2]) g_pend <= tu[T_U_PUSH_DATA2 +: 8];
+            g_pv <= (g_pv && u_direct) || u_push2;
+            if (g_pv && u_direct) g_pend <= tu[T_U_PUSH_DATA +: 8];
+            else if (u_push2) g_pend <= tu[T_U_PUSH_DATA2 +: 8];
             rc <= rc_after + r_take;
-            if (d_valid && !r_take) g_ovf <= 1'b1;
+            if ((d_valid && !r_take) || g_lost) g_ovf <= 1'b1;
             if (r_trk) begin
                 if (r_gone) r_trk <= 1'b0;
                 else r_pos <= r_pos - r_pop;
@@ -288,7 +294,6 @@ module chip_ind (input clk);
             end
         end
     end
-    `CHECK if (f_past) assume (!(g_pv && (u_direct || tu[T_U_SEEN_PUSH2])));
 
     // ------------------------------------------------------------------
     // READ: what the chip must send back. m_exp is the byte now going out

@@ -43,8 +43,13 @@ precheck and gate-level test, and again at 0e32b0b. Since then the chip has
 changed once more: a read of an empty receive queue no longer pops a byte
 that arrives during the read, which the whole-chip proof found. That chip
 was laid out locally with the same flow: clean DRC, antenna and LVS, setup
-slack 12.79 ns and hold slack 0.110 ns. It has not yet been through the flow
-on GitHub.
+slack 12.79 ns and hold slack 0.110 ns, and at 3cf8db2 it passed the full
+flow on GitHub. Since then the receive queue takes a hart's bytes oldest
+first and flags one it has no room for, where a witness made an owner could
+make it lose or reorder one; proving the hart's side of the chip proof found
+it. That chip was laid out locally: clean DRC and LVS, one antenna violation
+at 1.03 times the limit, setup slack 12.87 ns and hold slack 0.107 ns. It has
+not yet been through the flow on GitHub.
 Everything below was checked in simulation or by formal proof.
 
 - UART, SPI, I2C, 1-Wire and CAN base frames run end to end through the host port,
@@ -159,7 +164,12 @@ Everything below was checked in simulation or by formal proof.
   knows only SPI mode 0 and the frame formats checks every bit the chip
   sends back. Building it found a bug, now fixed: a read of an empty receive
   queue could pop a byte that arrived during the read, and the host never
-  saw it.
+  saw it. The proof first assumed one rule of the hart; proving that rule on
+  the real hart showed it false, and a second bug behind it: a witness that a
+  program makes an owner can hand over two bytes a tick, and the chip lost or
+  reordered one without a sign. The chip now keeps them in order and flags a
+  byte it has no room for, so the proof assumes nothing of what the harts do
+  except that their program-counter outputs agree, proven on the real hart.
 - The netlist the layout ends with is proven equivalent to the Verilog, tick
   for tick from reset, for any inputs. LVS shows the layout is that netlist,
   so every proof here holds for what is fabricated, down to the cells, whose
@@ -200,6 +210,8 @@ bash prove_can_arb.sh
 bash prove_usb.sh
 bash prove_chip_ind.sh  # the chip around the harts
 bash sim_chip_ind.sh    # its harness, with a random host and random harts
+bash prove_hart_seams.sh        # the one rule it takes from the real hart
+bash prove_hart_seams.sh lane   # the rule it no longer takes (expect FAIL)
 bash equiv_netlist.sh NETLIST   # a layout's netlist against the Verilog
 bash mutate_equiv.sh            # then planted bugs in that netlist
 bash sim_uart.sh        # the UART proof's harness, simulated on random inputs

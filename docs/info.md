@@ -39,7 +39,10 @@ Each frame is selected by its first byte, and `h` is the hart number:
 | `7h xx xx xx xx xx xx` | Read where hart h stands: its program counter, then `{role, 00, state}`, then the 4 bytes of the instruction word it is at, all from one tick |
 
 Status flags, from bit 5 down: receive overflow, arbitration lost, transmit full,
-transmit empty, receive full, receive empty.
+transmit empty, receive full, receive empty. Receive overflow is sticky: a byte
+was lost, because the receive queue was full or because the hart handed over
+bytes faster than one a tick for two ticks running (a witness with two lanes
+takes two in a tick, and the second waits a tick).
 
 Set loopback in an earlier frame than the run bits, so harts leave reset watching
 the right line.

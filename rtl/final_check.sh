@@ -44,6 +44,9 @@ echo "--- USB harness simulation"; bash sim_usb.sh 2>&1 | tail -3
 echo "--- chip proof bugs"; echo "broke $(grep -c BROKE "$OUT/f_chip_ind.txt")"; grep -vE "^BROKE" "$OUT/f_chip_ind.txt" | cut -c1-80
 echo "--- chip proof"; timeout 3600 bash prove_chip_ind.sh 2>&1 | grep -E "DONE" | sed 's/.*\] *//' | cut -c1-40
 echo "--- chip harness simulation"; bash sim_chip_ind.sh 2>&1 | tail -3
+echo "--- hart pc_sel proof"; timeout 900 bash prove_hart_seams.sh 2>&1 | grep -E "DONE" | sed 's/.*\] *//' | cut -c1-40
+echo "--- hart pc_sel proof bugs"; bash mutate_hart_seams.sh 2>&1
+echo "--- second-lane rule (expect FAIL)"; timeout 900 bash prove_hart_seams.sh lane 2>&1 | grep -E "DONE" | sed 's/.*\] *//' | cut -c1-40
 echo "--- UART proof"; timeout 2400 bash prove_uart.sh 2>&1 | grep -E "DONE" | sed 's/.*\] *//' | cut -c1-40
 echo "--- UART harness simulation"; bash sim_uart.sh 2>&1 | tail -3
 L="$HOME/janus-tools/build/ind"

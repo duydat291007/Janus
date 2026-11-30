@@ -91,6 +91,10 @@ mutant "clear does nothing" chip 's/end else if (clear) begin/end else if (1\x27
 mutant "overflow never flagged" chip 's/if (rx_in && rx_full && !rx_pop) overflow <= 1.b1;/;/'
 mutant "overflow flagged on a pop" chip 's/if (rx_in && rx_full && !rx_pop) overflow/if (rx_in \&\& rx_full) overflow/'
 mutant "second lane lost" chip 's/pending_valid <= 1.b1;/;/'
+mutant "waiting byte goes in after a newer one (the bug the hart proof found)" chip 's/wire \[7:0\] rx_din = pending_valid ? pending : push_data;/wire [7:0] rx_din = direct ? push_data : pending;/'
+mutant "newer byte not kept while one waits" chip 's/^                pending <= push_data;/                ;/'
+mutant "waiting byte dropped when a newer one comes" chip 's/if (pending_valid && direct) begin/if (1\x27b0) begin/'
+mutant "lost byte not flagged" chip 's/if (seen_push2) overflow <= 1.b1;/;/'
 # Reading back
 mutant "read of an empty queue pops (the bug this proof found)" chip 's/cmd\[7:4\] == 4.h5 && rd_full;/cmd[7:4] == 4\x27h5;/'
 mutant "read takes the head before the pop" chip 's/else reload <= 1.b1;   \/\/ the FIFO moves on this tick/else miso_sr <= rd_head;/'
@@ -118,8 +122,8 @@ mutant "MOSI may change while SCK is high" proof 's/if (sck) assume (mosi == mh\
 mutant "CS may change while SCK is high" proof 's/if (sck) assume (mosi == mh\[1\] && cs == ch\[1\]);/if (sck) assume (mosi == mh[1]);/'
 mutant "reset may come while CS is low" proof 's/if (por) assume (cs && ch\[1\] && ch\[2\]);/;/'
 mutant "CS may fall right after reset" proof 's/if (!cs) assume (since_por >= 4.d8 && !por);/if (!cs) assume (!por);/'
-mutant "a hart may push the tick after its second lane" proof 's/`CHECK if (f_past) assume (!(g_pv/`CHECK if (1\x27b0) assume (!(g_pv/'
 # And the monitor, wrong
+mutant "monitor lets a new byte pass the one waiting" proof 's/wire \[7:0\] d_val = g_pv ? g_pend : tu\[T_U_PUSH_DATA +: 8\];/wire [7:0] d_val = u_direct ? tu[T_U_PUSH_DATA +: 8] : g_pend;/'
 mutant "monitor reads MOSI a tick late" proof 's/wire v_sck = sh\[2\], v_prev = sh\[3\], v_mosi = mh\[2\];/wire v_sck = sh[2], v_prev = sh[3], v_mosi = mh[3];/'
 mutant "monitor expects the run bits from bits 1-3" proof 's/if (ev_ctrl) {g_loop, g_run1, g_run0} <= m_v\[2:0\];/if (ev_ctrl) {g_loop, g_run1, g_run0} <= m_v[3:1];/'
 

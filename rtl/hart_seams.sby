@@ -1,0 +1,23 @@
+[tasks]
+prove
+lane
+
+[options]
+prove: mode prove
+prove: depth 4
+lane: mode bmc
+lane: depth 12
+timeout 20000
+
+[engines]
+smtbmc bitwuzla
+
+[script]
+read -formal janus_hart.v
+prove: read -formal hart_seams.sv
+lane: read -formal -DLANE hart_seams.sv
+prep -top hart_seams
+
+[files]
+janus_hart.v
+hart_seams.sv

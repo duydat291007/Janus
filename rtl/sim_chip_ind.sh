@@ -22,16 +22,16 @@ for seed in $(seq 1 $RUNS); do
     vvp "$OUT/sim.vvp" +seed=$seed +frames=${CHIP_SIM_FRAMES:-1000} > "$OUT/run$seed.log" &
 done
 wait
-bad=0; races=0; frames=0; bits=0; ticks=0
+bad=0; races=0; frames=0; bits=0; ticks=0; lost=0
 for seed in $(seq 1 $RUNS); do
     L="$OUT/run$seed.log"
     if [ "$(grep -c "^OK" "$L")" = 1 ] && [ "$(grep -c "^ERROR" "$L")" = 0 ]; then
         set -- $(grep "^OK" "$L")
-        frames=$((frames + ${9})); bits=$((bits + ${13})); races=$((races + ${33})); ticks=$((ticks + ${35}))
+        frames=$((frames + ${9})); bits=$((bits + ${13})); races=$((races + ${33})); ticks=$((ticks + ${35})); lost=$((lost + ${37}))
     else
         bad=$((bad + 1))
         echo "FAIL seed $seed: $(grep -A1 "^ERROR" "$L" | head -4 | tr '\n' ' ' | cut -c1-200)"
     fi
 done
-echo "chip sim: $RUNS runs, $bad failed, $frames frames, $bits MISO bits checked, $races reads raced by an arriving byte, $ticks ticks"
+echo "chip sim: $RUNS runs, $bad failed, $frames frames, $bits MISO bits checked, $races reads raced by an arriving byte, $lost bytes lost to a full wait, $ticks ticks"
 [ "$bad" -eq 0 ] || exit 1
