@@ -48,8 +48,8 @@ flow on GitHub. Since then the receive queue takes a hart's bytes oldest
 first and flags one it has no room for, where a witness made an owner could
 make it lose or reorder one; proving the hart's side of the chip proof found
 it. That chip was laid out locally: clean DRC and LVS, one antenna violation
-at 1.03 times the limit, setup slack 12.87 ns and hold slack 0.107 ns. It has
-not yet been through the flow on GitHub.
+at 1.03 times the limit, setup slack 12.87 ns and hold slack 0.107 ns, and at
+2c57a0c it passed the full flow on GitHub, layout in 3 h 24 min.
 
 The same Verilog runs on a Digilent Basys 3 FPGA, built with open-source
 tools (`fpga/basys3/build_openxc7.sh`): a PC on the board's USB-UART loads a
