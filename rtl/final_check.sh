@@ -16,6 +16,7 @@ bash mutate_can_arb.sh > "$OUT/f_can_arb.txt" 2>&1
 bash mutate_usb.sh > "$OUT/f_usb.txt" 2>&1
 bash mutate_chip_ind.sh > "$OUT/f_chip_ind.txt" 2>&1
 bash mutate_swd.sh > "$OUT/f_swd.txt" 2>&1
+bash mutate_prescale.sh > "$OUT/f_prescale.txt" 2>&1
 echo "--- chip bugs"; echo "caught $(grep -c CAUGHT "$OUT/f_chip.txt")"; grep -vE "^CAUGHT" "$OUT/f_chip.txt" | cut -c1-80
 echo "--- hart bugs"; head -1 "$OUT/f_rtl.txt"; echo "caught $(grep -c CAUGHT "$OUT/f_rtl.txt")"; grep -vE "^CAUGHT|^baseline" "$OUT/f_rtl.txt" | cut -c1-80
 echo "--- proof bugs"; echo "broke $(grep -c BROKE "$OUT/f_proof.txt")"; grep -vE "^BROKE" "$OUT/f_proof.txt" | cut -c1-80
@@ -51,6 +52,9 @@ echo "--- second-lane rule (expect FAIL)"; timeout 900 bash prove_hart_seams.sh 
 echo "--- SWD proof bugs"; echo "broke $(grep -c BROKE "$OUT/f_swd.txt")"; grep -vE "^BROKE" "$OUT/f_swd.txt" | cut -c1-80
 echo "--- SWD proof"; timeout 3600 bash prove_swd.sh 2>&1 | grep -E "DONE" | sed 's/.*\] *//' | cut -c1-40
 echo "--- SWD harness simulation"; bash sim_swd.sh 2>&1 | tail -3
+echo "--- prescaler proof bugs"; echo "broke $(grep -c BROKE "$OUT/f_prescale.txt")"; grep -vE "^BROKE" "$OUT/f_prescale.txt" | cut -c1-80
+echo "--- prescaler proof"; timeout 1800 bash prove_prescale.sh 2>&1 | grep -E "DONE" | sed 's/.*\] *//' | cut -c1-40
+echo "--- prescaler cover"; PRESCALE_TASK=cover timeout 1800 bash prove_prescale.sh 2>&1 | grep -E "DONE" | sed 's/.*\] *//' | cut -c1-40
 echo "--- UART proof"; timeout 2400 bash prove_uart.sh 2>&1 | grep -E "DONE" | sed 's/.*\] *//' | cut -c1-40
 echo "--- UART harness simulation"; bash sim_uart.sh 2>&1 | tail -3
 L="$HOME/janus-tools/build/ind"

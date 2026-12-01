@@ -1256,7 +1256,7 @@ steps would widen them. The program is unchanged for now.
 
 Limits: both harts start together and share one clock; one target; no
 witness (added later, in "The witness joins the SPI and 1-Wire proofs"); no
-prescaler in the proof, so one tick is one clock; the queues, pin rotation and
+prescaler in the proof, so one tick is one clock (see "The prescaler only slows a hart down"); the queues, pin rotation and
 host port are outside it. As in SPI, the byte the target took ahead when a
 read ended is never sent.
 
@@ -1547,7 +1547,7 @@ SCL falls (3.45 at most).
 Limits: the harts start together and share one clock; one controller, one
 target and a witness, so no arbitration between controllers; no device holds SCL low,
 so no clock stretching (the program waits for a stretched clock and a model
-test checks it, but the proof does not cover it); no prescaler; the queues,
+test checks it, but the proof does not cover it); no prescaler (see "The prescaler only slows a hart down"); the queues,
 pin rotation and host port are outside it, though the target's queue may
 even lose entries. A read always ends with the
 controller's NACK and a STOP: the program has no repeated START after a
@@ -1848,7 +1848,7 @@ a bad CRC and a stuff error are not covered, though model tests check them; a
 missing ACK is covered with one sender, not in arbitration; no error frames or
 retransmission, as in the program; base data frames only; the harts start
 together, share one clock and see the bus with no propagation delay; no
-prescaler; the queues, pin rotation and host port are outside it.
+prescaler (see "The prescaler only slows a hart down"); the queues, pin rotation and host port are outside it.
 
 ### The sixth protocol proven whole: USB
 
@@ -2060,7 +2060,8 @@ is a Janus hart running the program, so what a witness flags on a faulty bus,
 beyond a bad CRC16 from the host's queue and a missing handshake, is checked
 by `python test_usb.py` and `python test_adversary.py`, not here; the device
 answers any good data packet, without filtering by address or endpoint, as
-before; the harts start together, share one clock and see the line with no propagation delay; no prescaler;
+before; the harts start together, share one clock and see the line with no propagation delay; no prescaler
+(see "The prescaler only slows a hart down");
 the queues, pin rotation and host port are outside it.
 
 ### The full check, with every proof in all three roles
@@ -2558,3 +2559,73 @@ reset, which a real target does. The host must not send other bytes that
 look like a request, which rules out the dormant-state wake-up sequence of
 newer debug ports. The park bit is not checked. It has not yet debugged a
 real chip: that is next, on the FPGA.
+
+## The prescaler only slows a hart down
+
+The protocol proofs above run their harts one tick per clock, and four of
+them say "no prescaler" in their limits. `rtl/prescale_ind.sv` proves, on
+the hart itself, that a prescaler setting changes nothing but how many
+clocks a tick lasts. (The earlier "Prescaler test" checked this by replaying
+recorded harts; this covers every program and every input.)
+
+Hart a is the real hart. Hart b is the same hart with its prescaler turned
+off and a clock enable added, clocked only on a's ticks: the clocks where
+a's prescaler count reaches its setting, and every clock in reset. So b is a
+hart with no prescaler, running in a's slow time. `rtl/gen_hart_prescale.py`
+makes both copies from `rtl/janus_hart.v` by inserting text only: a port
+that carries every register out (602 bits), and in b the enable and an
+`1'b0 &&` that turns the prescaler line off. It stops unless every
+character of the hart survives in order in each copy, and unless the
+prescaler setting is read nowhere but the prescaler line and the debug
+outputs, so a hart whose prescaler line is off has no prescaler.
+
+Free on every clock, both harts getting the same: reset, the wires, the
+instruction word (so any program, setting the prescaler to any value any
+number of times), the queue, the trap and host register writes. Only the
+first clock is a power-on reset.
+
+Claims, on every clock:
+
+- every register of a equals b's, but the prescaler's own counter;
+- every output of a equals b's, but the five one-clock pulses (queue pop and
+  clear, receive push and the witness's two log pulses): a's are b's on the
+  clock after a tick and 0 on every other, so each still lasts one clock;
+- a's count never passes its setting, and b's stays 0.
+
+Left out of the comparison: the counter, the loop index, the pulses, which
+the hart clears on every clock, and 14 working variables that each tick sets
+before it reads them and that have no reset value. Leaving those out cannot
+hide a difference: one read before it is set would carry into the compared
+registers or outputs. The first run failed on exactly that: `fired` started
+with different garbage in the two copies.
+
+The proof closes at depth 8 in 24 seconds with Bitwuzla. A cover run shows
+the slow case is reached, not ruled out: within 5 clocks of reset a program
+has set the prescaler, the hart waits between ticks, moves to its next
+instruction on a tick, pops its queue, pushes a byte and drives a pin.
+
+Planted bugs (`rtl/mutate_prescale.sh`): all 9 break it, each with a counterexample:
+in the hart, the wires sampled, time counted, the last pin level moved or
+a violation counted on clocks between ticks, the receive pulse left on,
+the count stepping by two, reset leaving the count; in the proof, the
+slow hart ticked on the wrong clock, and pulses compared on every clock.
+
+What this carries to the protocol proofs, in two steps:
+
+1. Proven here: a system of harts with prescaler D is, clock for clock, a
+   system of harts with no prescaler clocked on the ticks, provided their
+   ticks fall on the same clocks. They do when the harts leave reset
+   together and set the prescaler on the same tick, as a program does in its
+   set-up.
+2. Argued, not machine-checked: a hart with no prescaler reads its setting
+   nowhere (the generator checks this), so a `mode div=D` at the start of a
+   program only spends one tick writing a register nothing reads. Every
+   hart spends that same tick, so the system is the proven program's,
+   started one tick later, with the wires free in that tick as on every
+   other.
+
+So the protocol proofs hold for a program that sets the prescaler as its
+first instruction, which is how `protocols.onewire(div)` sets it for 1-Wire
+at its real 1 us timing (`div=24` at 25 MHz). The second step could be made
+formal by running each protocol proof on the prescaler-free hart with that
+instruction in front; it is not done.

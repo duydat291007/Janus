@@ -223,6 +223,7 @@ bash prove_can.sh
 bash prove_can_arb.sh
 bash prove_usb.sh
 bash prove_swd.sh
+bash prove_prescale.sh  # any prescaler only slows a hart down
 bash prove_chip_ind.sh  # the chip around the harts
 bash sim_chip_ind.sh    # its harness, with a random host and random harts
 bash prove_hart_seams.sh        # the one rule it takes from the real hart
