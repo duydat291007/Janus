@@ -36,6 +36,23 @@ vivado -mode batch -source fpga/basys3/program.tcl
 The first writes `fpga/build/janus_basys3.bit` with utilisation and timing
 reports beside it; the second loads it over the board's USB cable.
 
+Or with open-source tools, on Linux or WSL (Yosys, nextpnr-xilinx and
+prjxray from Apio's openxc7 package, and openFPGALoader):
+
+```
+pip install apio && apio install
+bash fpga/basys3/build_openxc7.sh program
+```
+
+The chip database for the part (xc7a35tcpg236) comes from the same openxc7
+release and goes in `~/.apio/packages/openxc7/chipdb`. In WSL, hand the board
+to Linux first with `usbipd attach --wsl --busid <id>` (`usbipd list` shows
+the id); its serial port is then `/dev/ttyUSB1`. The build takes about 4
+minutes: 8,804 LUTs and 3,445 flip-flops, and the 25 MHz clock meets timing
+with little to spare (26.07 MHz by nextpnr's estimate, which is not
+Vivado's sign-off). The board keeps the bitstream until power-off; the
+flash is left alone.
+
 ## Bring-up
 
 With switch 15 down and the board on USB (the COM port is the second of the
@@ -52,6 +69,12 @@ inside the chip, and the same across Pmod pin JA1 with nothing plugged in.
 
 The same steps run in simulation, on the whole FPGA design with a simulated
 PC on the UART: `cd fpga/basys3/test && make` (cocotb and Icarus Verilog).
+
+On the board (2026-11-30, the open-source build of 2c57a0c, from WSL): all
+four steps pass, 10 runs out of 11, including after reloading the bitstream
+and after handing the board back and forth. The one miss was the very first
+run, whose first request had no answer; a raw request a moment later got
+the bridge's A5, and it has not happened again.
 
 ## The bridge
 
