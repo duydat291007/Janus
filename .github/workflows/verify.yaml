@@ -21,6 +21,7 @@ jobs:
           python test_can.py
           python test_usb.py
           python test_adversary.py
+          python test_swd.py
           python check_sync.py
 
       - name: Install iverilog

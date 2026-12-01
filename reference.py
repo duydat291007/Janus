@@ -827,3 +827,249 @@ class UsbDevice(Agent):
                     self.acks += 1
             prev = now
             yield
+
+
+# --- SWD (ARM Serial Wire Debug, ADIv5) ---------------------------------
+
+SWD_OK, SWD_WAIT, SWD_FAULT = 1, 2, 4
+SWD_LINE_RESET = [0xFF] * 7  # 56 ones, more than the 50 a line reset needs
+SWD_JTAG_TO_SWD = [0x9E, 0xE7]  # 0xE79E, least significant bit first
+
+
+def swd_parity(value):
+    return bin(value).count("1") & 1
+
+
+def swd_request(apndp, rnw, addr):
+    """The request byte, sent least significant bit first: start, APnDP,
+    RnW, A[2], A[3], parity of those four, stop, park. addr is A[3:2]."""
+    a2, a3 = addr & 1, (addr >> 1) & 1
+    bits = [1, apndp, rnw, a2, a3, (apndp + rnw + a2 + a3) & 1, 0, 1]
+    return sum(b << i for i, b in enumerate(bits))
+
+
+def _swd_request_fields(bits):
+    """(apndp, rnw, addr) of 8 sampled request bits, or None if the parity,
+    stop or park bit is wrong."""
+    start, apndp, rnw, a2, a3, parity, stop, park = bits
+    if not start or stop or not park or parity != (apndp + rnw + a2 + a3) & 1:
+        return None
+    return apndp, rnw, a2 | a3 << 1
+
+
+class _SwdLine:
+    """The line state every SWD reader keeps: a line reset is 50 or more
+    ones; a request starts with a 1 once the line has been idle (0) after
+    one. Before the first line reset, and after a malformed request, the
+    reader waits for a line reset."""
+
+    def __init__(self):
+        self.ones, self.state, self.bits = 0, "lockout", []
+
+    def sample(self, v):
+        """Feed one bit sampled while no response is under way. Returns the
+        request's 8 bits when one is complete."""
+        self.ones = self.ones + 1 if v else 0
+        if self.ones >= 50:
+            self.state, self.bits = "reset", []
+            return None
+        if self.state == "reset":
+            if not v:
+                self.state = "idle"
+        elif self.state == "idle":
+            if v:
+                self.state, self.bits = "request", [1]
+        elif self.state == "request":
+            self.bits.append(v)
+            if len(self.bits) == 8:
+                self.state = "idle"
+                return self.bits
+        return None
+
+
+class SwdTarget:
+    """An SWD debug port, reduced to what the tests use: DP IDCODE (read 0),
+    ABORT (write 0), CTRL/STAT (1), SELECT (write 2), RDBUFF (read 3), and
+    one access port whose reads are posted: an AP read returns the value of
+    the AP read before it, and RDBUFF the latest. It samples SWDIO as SWCLK
+    rises and changes its own output just after, as the ARM specification
+    has it. A request with a wrong parity, stop or park bit gets no answer
+    and locks the target out until the next line reset. A write whose data
+    parity is wrong is dropped and sets WDATAERR (CTRL/STAT bit 7).
+    acks: acknowledgements for the next valid requests, then OK."""
+
+    def __init__(self, bus, idcode=0x2BA01477, acks=()):
+        self.bus, self.out = bus, {}
+        self.idcode, self.acks = idcode, list(acks)
+        self.ctrl, self.select, self.rdbuff, self.posted, self.ap = 0, 0, 0, 0, {}
+        self.line, self.plan, self.write = _SwdLine(), [], None
+        self.prev_clk = 1
+        self.log = []  # (apndp, rnw, addr, ack, value)
+
+    def _read(self, apndp, addr):
+        if apndp:
+            value, self.posted = self.posted, self.ap.get((self.select >> 4 & 0xF, addr), 0)
+            self.rdbuff = self.posted
+            return value
+        if addr == 1:
+            return self.ctrl
+        return {0: self.idcode, 2: self.rdbuff, 3: self.rdbuff}[addr]
+
+    def _apply_write(self, apndp, addr, value):
+        if apndp:
+            self.ap[(self.select >> 4 & 0xF, addr)] = value
+        elif addr == 0:  # ABORT: WDERRCLR clears WDATAERR
+            if value & 1 << 3:
+                self.ctrl &= ~(1 << 7)
+        elif addr == 1:  # CTRL/STAT: the power-up requests are acknowledged at once
+            keep = self.ctrl & 1 << 7
+            self.ctrl = (value & 0x50FFFF00) | keep
+            self.ctrl |= value << 1 & (1 << 31 | 1 << 29)  # SYSPWRUPACK, DBGPWRUPACK
+        elif addr == 2:
+            self.select = value
+
+    def _respond(self, fields):
+        apndp, rnw, addr = fields
+        ack = self.acks.pop(0) if self.acks else SWD_OK
+        plan = [None] + [ack >> i & 1 for i in range(3)]  # turnaround, ack
+        value = None
+        if ack == SWD_OK and rnw:
+            value = self._read(apndp, addr)
+            plan += [value >> i & 1 for i in range(32)] + [swd_parity(value), None]
+        elif ack == SWD_OK:
+            plan += [None] + ["in"] * 33
+            self.write = (apndp, addr, [])
+        else:
+            plan += [None]
+        self.log.append((apndp, rnw, addr, ack, value))
+        self.plan = plan
+
+    def tick(self):
+        clk, dio = self.bus.wire["SWCLK"], self.bus.wire["SWDIO"]
+        if clk and not self.prev_clk:  # rising edge: sample, then set the next bit
+            if self.plan:
+                now = self.plan.pop(0)
+                if now == "in":
+                    apndp, addr, bits = self.write
+                    bits.append(dio)
+                    if len(bits) == 33:
+                        value = sum(b << i for i, b in enumerate(bits[:32]))
+                        if bits[32] == swd_parity(value):
+                            self._apply_write(apndp, addr, value)
+                        else:
+                            self.ctrl |= 1 << 7
+                        self.log[-1] = self.log[-1][:4] + (value,)
+            else:
+                bits = self.line.sample(dio)
+                if bits is not None:
+                    fields = _swd_request_fields(bits)
+                    if fields is None:
+                        self.line.state = "lockout"
+                    else:
+                        self._respond(fields)
+            nxt = self.plan[0] if self.plan else None
+            self.out["SWDIO"] = nxt if nxt in (0, 1) else None
+        self.prev_clk = clk
+
+
+class SwdHost(Agent):
+    """A bit-banged SWD host, as CMSIS-DAP drives it: it sets SWDIO while
+    SWCLK is high and lowers SWCLK, the target sampling as it rises again;
+    it reads SWDIO while SWCLK is low, just before raising it. script items:
+    ("raw", bytes), ("read", apndp, addr), ("write", apndp, addr, value).
+    results: per read or write, (ack, value, parity_ok)."""
+
+    def __init__(self, bus, script, half):
+        super().__init__(bus)
+        self.half, self.results = half, []
+        self.gen = self._go(script)
+
+    def _bit_out(self, b):
+        self.out["SWDIO"] = b
+        self.out["SWCLK"] = 0
+        yield from _wait(self.half)
+        self.out["SWCLK"] = 1
+        yield from _wait(self.half)
+
+    def _bit_in(self, got):
+        self.out["SWCLK"] = 0
+        yield from _wait(self.half)
+        got.append(self.bus.wire["SWDIO"])
+        self.out["SWCLK"] = 1
+        yield from _wait(self.half)
+
+    def _turn(self):
+        yield from self._bit_out(None)
+
+    def _go(self, script):
+        self.out.update(SWCLK=1, SWDIO=None)
+        yield from _wait(4 * self.half)
+        for item in script:
+            if item[0] == "raw":
+                for byte in item[1]:
+                    for i in range(8):
+                        yield from self._bit_out(byte >> i & 1)
+                continue
+            apndp, addr = item[1], item[2]
+            rnw = item[0] == "read"
+            for i in range(8):
+                yield from self._bit_out(swd_request(apndp, rnw, addr) >> i & 1)
+            yield from self._turn()
+            got = []
+            for _ in range(3):
+                yield from self._bit_in(got)
+            ack = got[0] | got[1] << 1 | got[2] << 2
+            if ack != SWD_OK:
+                yield from self._turn()
+                self.results.append((ack, None, None))
+            elif rnw:
+                data = []
+                for _ in range(33):
+                    yield from self._bit_in(data)
+                value = sum(b << i for i, b in enumerate(data[:32]))
+                yield from self._turn()
+                self.results.append((ack, value, data[32] == swd_parity(value)))
+            else:
+                yield from self._turn()
+                value = item[3]
+                for i in range(32):
+                    yield from self._bit_out(value >> i & 1)
+                yield from self._bit_out(swd_parity(value))
+                self.results.append((ack, value, True))
+        self.out["SWDIO"] = None
+
+
+def decode_swd(trace):
+    """Return the transactions on the wire, read as SWCLK rises: dicts with
+    apndp, rnw, addr, ack, and for an OK read or write the data and whether
+    its parity is right."""
+    bits = [prev["SWDIO"] for prev, now in zip(trace, trace[1:])
+            if now["SWCLK"] and not prev["SWCLK"]]
+    out, line, i = [], _SwdLine(), 0
+    while i < len(bits):
+        req = line.sample(bits[i])
+        i += 1
+        if req is None:
+            continue
+        fields = _swd_request_fields(req)
+        if fields is None:
+            line.state = "lockout"
+            continue
+        apndp, rnw, addr = fields
+        if i + 4 > len(bits):
+            break
+        ack = bits[i + 1] | bits[i + 2] << 1 | bits[i + 3] << 2
+        t = dict(apndp=apndp, rnw=rnw, addr=addr, ack=ack)
+        i += 4
+        if ack == SWD_OK:
+            first = i if rnw else i + 1
+            if first + 33 > len(bits):
+                break
+            data = bits[first:first + 33]
+            t["data"] = sum(b << k for k, b in enumerate(data[:32]))
+            t["parity_ok"] = data[32] == swd_parity(t["data"])
+            i = first + 33 + (1 if rnw else 0)
+        else:
+            i += 1
+        out.append(t)
+    return out

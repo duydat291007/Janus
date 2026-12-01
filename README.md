@@ -19,7 +19,7 @@ peripheral, or a witness that checks the traffic without driving anything.
 | `host/` | Host driver for a PC or a MicroPython board, with an example |
 | `fpga/` | The chip on a Digilent Basys 3: top level, USB-UART bridge, build and bring-up |
 | `demo/` | Interactive demo page built from model traces |
-| `janus.py`, `protocols.py`, `encode.py` | The model, the six protocol programs, and the assembler |
+| `janus.py`, `protocols.py`, `encode.py` | The model, the seven protocol programs, and the assembler |
 | `test_*.py`, `reference.py` | Model tests against independent reference devices |
 | `check_sync.py` | Static checker for the `sync` rule |
 | `rtl/` | Working copy of the chip, plus replay, proof and planted-bug tools |
@@ -62,7 +62,7 @@ Everything below was checked in simulation or by formal proof.
   and 1-Wire also at real 1 us timing using the prescaler.
 - The Verilog matches the Python model tick for tick, and clock for clock with
   the prescaler set.
-- All six protocol programs are proven whole, each in all three roles at once:
+- All seven protocol programs are proven whole, each in all three roles at once:
   a sender or controller, a receiver or target, and a witness. Each proof
   runs the program word for word on three real harts.
 - UART was the first proven whole. An
@@ -195,6 +195,7 @@ python test_janus.py
 python test_onewire.py
 python test_can.py
 python test_usb.py
+python test_swd.py
 python test_adversary.py
 python check_sync.py
 ```
@@ -214,6 +215,7 @@ bash prove_i2c.sh
 bash prove_can.sh
 bash prove_can_arb.sh
 bash prove_usb.sh
+bash prove_swd.sh
 bash prove_chip_ind.sh  # the chip around the harts
 bash sim_chip_ind.sh    # its harness, with a random host and random harts
 bash prove_hart_seams.sh        # the one rule it takes from the real hart

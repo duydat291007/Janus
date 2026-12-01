@@ -1,0 +1,22 @@
+[tasks]
+prove
+bmc
+
+[options]
+prove: mode prove
+bmc: mode bmc
+depth 8
+timeout 20000
+
+[engines]
+smtbmc bitwuzla
+
+[script]
+read -formal janus_hart.v
+read -formal swd_ind.sv
+prep -top swd_ind
+
+[files]
+janus_hart.v
+swd_ind.sv
+swd_rom.vh

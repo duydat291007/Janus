@@ -11,9 +11,9 @@ address, trap configuration, open-drain mask and pin rotation, so the two can ru
 as a pair or as separate protocols. An internal loopback connects them with no
 external wiring.
 
-Programs for UART, SPI, I2C, 1-Wire and CAN base frames are in the project's
-assembler. CAN here has no error frames or automatic retransmission, so do not
-connect it to a shared CAN bus.
+Programs for UART, SPI, I2C, 1-Wire, CAN base frames and SWD (ARM Serial Wire
+Debug) are in the project's assembler. CAN here has no error frames or automatic
+retransmission, so do not connect it to a shared CAN bus.
 
 There is also a program for the packet layer of low-speed USB: one OUT
 transaction of a token, a data packet and a handshake, with NRZI, bit stuffing,

@@ -183,6 +183,101 @@ def onewire(div=0):
     return p
 
 
+def swd(half):
+    """ARM Serial Wire Debug, the host (C) clocking a target (T).
+
+    The host's queue holds whole bytes, sent least significant bit first.
+    Every party reads each byte off the wire and treats it as a request if
+    its start bit is 1 and its stop bit 0; anything else, such as a line
+    reset (0xFF bytes), the JTAG-to-SWD sequence (0x9E 0xE7) or idle cycles
+    (0x00), is clocked out and dropped, so no instruction depends on the
+    role. The host must not send other bytes of that form. The host
+    computes the request's parity bit, and the parity of the data it
+    writes, as the last byte of a write.
+    After a request the target drives a turnaround and its 3-bit
+    acknowledgement from one queue byte: bit 0 the turnaround, bits 3:1 the
+    acknowledgement (OK 1, WAIT 2, FAULT 4), bit 4 the next turnaround. On
+    OK the data phase follows: 4 bytes and a parity bit from the target on
+    a read, or a turnaround and 4 bytes and a parity bit from the host on a
+    write. SWDIO is open-drain: a 1 lets the line go to its pull-up. A
+    hart sees a clock edge two ticks after it happens, so a push-pull
+    SWDIO would be driven by both sides for two ticks at each handover;
+    open-drain, the side handing over is only releasing it. The host never
+    drives in a turnaround, so a real target that starts or stops driving
+    inside one meets no contention. The Janus target owns the turnarounds
+    and releases the line in them, from the rest of its bytes, which must
+    hold 1 there: the acknowledgement byte's bit 4, or after a read the
+    parity byte's bit 1.
+    The host's queue receives the acknowledgement (in bits 7:5) and the
+    data and parity of each read; the target's, each write's. An
+    acknowledgement whose first bit is 1 but that is not OK (0b011, 0b101,
+    or 0b111, what the pull-up gives when no target answers) counts a
+    violation in every hart, the witness included; 0b000 and 0b110 do not.
+    """
+    p = Prog("swd", {"SWCLK": PUSH_PULL, "SWDIO": OPEN_DRAIN})
+    # Data changes after the clock falls and is sampled as it rises, and
+    # SWCLK idles high, so a target waiting for a byte sees it fall.
+    # Until the host first drives it, SWCLK rests at the pull-up's level.
+    p.mode(clk="SWCLK", clk_owner=C, cpol=1, cpha=1)
+    p.label("idle")
+    p.claim(C, "SWCLK")  # the host waits for a byte, the rest for SWCLK to fall
+    p.load(C)
+    p.clocked("SWDIO", C, 8, half)
+    p.counter(mask=0x41, cap=0x41)  # start and stop bits: a request has 0x01
+    p.branch("count0", "idle")
+    p.branch("loop", "idle")  # 0x40 and 0x41 count down without reaching 0
+    p.counter(mask=0x04, cap=0x04)  # RnW: 0 for a write
+    p.load(T)
+    p.clocked("SWDIO", T, 1, half)  # turnaround
+    p.clocked("SWDIO", T, 1, half)  # acknowledgement, OK is 1, 0, 0
+    p.branch("last0", "nak2")
+    p.clocked("SWDIO", T, 1, half)
+    p.branch("last1", "nak1")
+    p.clocked("SWDIO", T, 1, half)
+    p.branch("last1", "nak0")
+    p.store(C)
+    p.branch("count0", "write")
+
+    p.counter(4)  # read: 4 bytes and the parity bit from the target
+    p.label("read")
+    p.load(T)
+    p.clocked("SWDIO", T, 8, half)
+    p.store(C)
+    p.loop("read")
+    p.load(T)
+    p.clocked("SWDIO", T, 1, half)
+    p.store(C)
+    p.jump("turn")
+
+    p.label("write")  # a turnaround, then 4 bytes and the parity bit from the host
+    p.clocked("SWDIO", T, 1, half)
+    p.counter(4)
+    p.label("wbyte")
+    p.load(C)
+    p.clocked("SWDIO", C, 8, half)
+    p.store(T)
+    p.loop("wbyte")
+    p.load(C)
+    p.clocked("SWDIO", C, 1, half)
+    p.store(T)
+    p.jump("idle")
+
+    p.label("nak1")  # 0b?11: never a valid acknowledgement
+    p.clocked("SWDIO", T, 1, half)
+    p.label("nak0")  # 0b101: nor this
+    p.mode(width=1 | INIT1)  # a restarted CRC is never the residual ...
+    p.branch("crc_bad", "ack")  # ... so this always counts and jumps
+    p.label("nak2")  # b0 0: WAIT, FAULT or not valid; the rest of it
+    p.clocked("SWDIO", T, 1, half)
+    p.clocked("SWDIO", T, 1, half)
+    p.label("ack")
+    p.store(C)
+    p.label("turn")  # back to the host
+    p.clocked("SWDIO", T, 1, half)
+    p.jump("idle")
+    return p
+
+
 def can(bit):
     """Classic CAN base frames. Any node may send, so nodes start as S."""
     p = Prog("can", {"BUS": OPEN_DRAIN})

@@ -2450,3 +2450,111 @@ layout before, which repair cleared entirely.
 - The new layout's netlist is equivalent to the Verilog: all 3,834
   flip-flops and latches paired, the proof in 3 minutes, the whole check in
   9. All 12 planted netlist bugs break it.
+
+## SWD: a seventh protocol
+
+ARM's Serial Wire Debug, the two-wire port every Cortex-M chip is debugged
+through, written as one program for every role (`protocols.swd`). The host
+(role C) clocks SWCLK; the target (role T) answers on SWDIO; a witness
+follows and logs. 48 instructions, none role-dependent, so it is at the
+limit of rule 4 and well inside rule 3.
+
+How it fits:
+
+- Every party reads each host byte off the wire, least significant bit
+  first, and treats it as a request exactly when its start bit is 1 and its
+  stop bit 0. Anything else (a line reset of 0xFF bytes, the JTAG-to-SWD
+  sequence 0x9E 0xE7, idle 0x00) is clocked out and dropped. No instruction
+  needs to know the role: the wire decides for everyone.
+- After a request come a turnaround, the 3-bit acknowledgement, and on OK
+  the data phase: 32 bits and a parity bit from the target on a read, or a
+  turnaround and 32 bits and a parity bit from the host on a write. The
+  read/write choice is the request's RnW bit, kept in the counter across
+  the acknowledgement; the acknowledgement is tested one bit at a time with
+  `last`, and every path still clocks all three bits, as a real target sends
+  them.
+- An acknowledgement whose first bit is 1 but is not OK (0b011, 0b101, or
+  0b111, what the pull-up gives when no target answers) makes every hart
+  count a violation, with USB's trick of restarting a CRC and testing it.
+  So the witness flags a missing or broken target. 0b000 and 0b110 are not
+  caught; there was no room for the instructions.
+
+Findings while writing it:
+
+- SWDIO first was push-pull, and the model counted 2 ticks of contention at
+  every handover. A hart sees a clock edge two ticks after it happens, so
+  the side handing the line over let go two ticks after the other started
+  driving. SWDIO is now open-drain: handing over is only releasing, and the
+  host never drives in a turnaround, so a real target that starts or stops
+  driving inside one meets no contention.
+- With a half period of 6 ticks, a target that holds a 0 in the last
+  turnaround keeps SWDIO low into the host's next request until it sees the
+  new clock edge, 4 ticks late, and the host reads its own 1 as 0 and loses
+  arbitration. The program's notes already say the turnaround bits must be
+  1; the proof instead covers half periods from 7, where any target bytes
+  are safe.
+
+### Checks
+
+- `test_swd.py`, 8 of 8, against independent reference devices in
+  `reference.py`: an SWD debug port with IDCODE, CTRL/STAT with power-up
+  acknowledgement, SELECT, RDBUFF, ABORT and an access port with posted
+  reads, line resets and parity checks; a host that bit-bangs SWD as
+  CMSIS-DAP does; and a wire decoder. Janus host against the reference
+  target, Janus target against the reference host, a Janus pair with a
+  witness read by the decoder, WAIT and FAULT with a retry, a request with
+  a bad parity that gets no answer (a violation in every hart, then a line
+  reset recovers), and a bad write parity reaching the target.
+- 8 bugs planted in the program are all caught by the tests.
+- The replay runs all 11 SWD harts on the Verilog tick for tick (782 harts
+  in all).
+
+### The proof
+
+`rtl/swd_ind.sv` proves the program by k-induction on three real harts, for
+any half period from 7 to 2047 ticks, any load address, and any bytes in all
+three queues arriving and leaving at any time: no FIFO is assumed, since
+every claim is about the byte a hart took when it took it. The only
+assumptions are reset together, an open-drain SWDIO with a pull-up, and
+SWCLK reading high until the host first drives it.
+
+The target and the witness follow the host's clock edges, each seen two
+ticks after it is driven, and run the same instructions between them. So
+the proof compares them with where the host stood two ticks before, its
+counts to each clock edge being their waits to see it. The one exception is
+a byte that starts from idle: the host leaves its claim and counts to its
+first falling edge while the target still waits in its claim, and the target
+catches up in the two ticks after it sees the edge. From reset the two run
+side by side until that first byte.
+
+Claims: the target and the witness take the host's path, every branch the
+same way; each bit is driven by its owner alone and read by all three as the
+owner sent it, the bits of the byte it took (FF from an empty queue), least
+significant first; a monitor on the two wires reads each bit as SWCLK rises,
+with SWDIO steady across the edge; a byte is a request exactly when its start
+bit is 1 and its stop bit 0, the read path is taken exactly when RnW is 1, and
+the data phase exactly when the acknowledgement is OK; every transaction is
+as long as the specification says (a read ends after 38 bits, a write after
+38, a WAIT, FAULT or no answer after 5); every hart counts a violation exactly
+for an acknowledgement whose first bit is 1 and that is not OK, the same in
+all three; no hart loses arbitration; the witness logs every stored byte.
+
+The proof closes at depth 8 in 13 seconds with Bitwuzla. The harness
+simulation (`rtl/sim_swd.sh`): 36 runs at half periods from 7 to 217, 6,095
+requests, 368 reads, 366 writes, 3,096 transactions ended by WAIT, FAULT or
+no answer, 2,250 bad acknowledgements, 7.1 million ticks.
+
+Planted bugs (`rtl/mutate_swd.sh`): 32 of 32 break the proof, 30 already in
+simulation: 15 in the program, 11 in the hart and 6 in the proof's own
+assumptions and monitor. The first run had two survivors. A read of three
+bytes passed, because the claims compared the harts with each other and the
+wire but did not fix how long a transaction is; the frame-length claim was
+added. And removing the assumption that a queue's head stays until popped
+changed nothing, so that assumption was dropped.
+
+Limits: the Janus target answers any well-formed request from its queue, as
+a script of responses; it does not check a request's parity or count a line
+reset, which a real target does. The host must not send other bytes that
+look like a request, which rules out the dormant-state wake-up sequence of
+newer debug ports. The park bit is not checked. It has not yet debugged a
+real chip: that is next, on the FPGA.

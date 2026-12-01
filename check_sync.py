@@ -118,7 +118,7 @@ def problems(prog):
 
 def main():
     total, syncs = 0, 0
-    for prog in (p.uart(50), p.spi(10), p.i2c(20), p.onewire(), p.can(50), p.usb(16)):
+    for prog in (p.uart(50), p.spi(10), p.i2c(20), p.onewire(), p.can(50), p.usb(16), p.swd(6)):
         count = sum(i.op == "bits" and i.args["sync"] for i in prog.code)
         bad = problems(prog)
         total += len(bad)
