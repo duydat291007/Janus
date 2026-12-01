@@ -24,6 +24,12 @@ jobs:
           python test_swd.py
           python check_sync.py
 
+      - name: The browser demo's model against janus.py, on every recorded hart
+        run: |
+          python demo/live/export_live.py --replay /tmp/live
+          git diff --exit-code demo/live
+          node demo/live/check_replay.js /tmp/live
+
       - name: Install iverilog
         run: sudo apt-get update && sudo apt-get install -y iverilog
 

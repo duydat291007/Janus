@@ -18,7 +18,7 @@ peripheral, or a witness that checks the traffic without driving anything.
 | `docs/ISA.md` | Instruction set reference: encodings, traps, timing rules, toolchain |
 | `host/` | Host driver for a PC or a MicroPython board, with an example |
 | `fpga/` | The chip on a Digilent Basys 3: top level, USB-UART bridge, build and bring-up |
-| `demo/` | Interactive demo page built from model traces |
+| `demo/` | Janus Live (`demo/live/index.html`): the model in a browser, all seven protocols; and an older page that replays one recorded UART exchange |
 | `janus.py`, `protocols.py`, `encode.py` | The model, the seven protocol programs, and the assembler |
 | `test_*.py`, `reference.py` | Model tests against independent reference devices |
 | `check_sync.py` | Static checker for the `sync` rule |
@@ -50,6 +50,13 @@ make it lose or reorder one; proving the hart's side of the chip proof found
 it. That chip was laid out locally: clean DRC and LVS, one antenna violation
 at 1.03 times the limit, setup slack 12.87 ns and hold slack 0.107 ns, and at
 2c57a0c it passed the full flow on GitHub, layout in 3 h 24 min.
+
+Janus Live, `demo/live/index.html`, runs the model in a browser: pick any of
+the seven protocols, change what each hart sends, plant a fault, edit the
+program, and watch the wires and every hart's instruction tick by tick. It is
+a JavaScript port of `janus.py`, checked against it on every hart the tests
+record: 792 harts, 5.2 million ticks, all identical
+(`demo/live/check_replay.js`).
 
 The same Verilog runs on a Digilent Basys 3 FPGA, built with open-source
 tools (`fpga/basys3/build_openxc7.sh`): a PC on the board's USB-UART loads a

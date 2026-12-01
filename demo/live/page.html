@@ -1,0 +1,485 @@
+<title>Janus Live</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Sans+Condensed:wght@600;700&display=swap">
+<style>
+/* A bench logic analyser: one probe colour per hart, wires drawn like
+   captured traces, the program listing as the scope's decode pane. */
+:root {
+  --bg: #eef1ef; --panel: #ffffff; --ink: #18211d; --muted: #5b6862; --rule: #cfd8d3;
+  --trace: #1d2a24; --grid: #e2e8e4; --pull: #9aa8a1;
+  --h0: #c2410c; --h1: #0f766e; --h2: #6d28d9; --warn: #b91c1c; --ok: #15803d;
+  --accent: #0f766e; --chip: #e3ebe7;
+  --sans: "IBM Plex Sans", system-ui, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace;
+  --head: "IBM Plex Sans Condensed", "IBM Plex Sans", system-ui, sans-serif;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #0f1412; --panel: #161d1a; --ink: #e4ece8; --muted: #93a39b; --rule: #2a3530;
+  --trace: #d7e6de; --grid: #1f2925; --pull: #5d6d65;
+  --h0: #fb923c; --h1: #2dd4bf; --h2: #a78bfa; --warn: #f87171; --ok: #4ade80;
+  --accent: #2dd4bf; --chip: #1e2723; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #0f1412; --panel: #161d1a; --ink: #e4ece8; --muted: #93a39b; --rule: #2a3530;
+  --trace: #d7e6de; --grid: #1f2925; --pull: #5d6d65;
+  --h0: #fb923c; --h1: #2dd4bf; --h2: #a78bfa; --warn: #f87171; --ok: #4ade80;
+  --accent: #2dd4bf; --chip: #1e2723; color-scheme: dark }
+* { box-sizing: border-box }
+body { background: var(--bg); color: var(--ink); font: 15px/1.5 var(--sans); margin: 0;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 20px 40px }
+.wrap { max-width: 1240px; margin: 0 auto; display: grid; gap: 18px }
+header { display: grid; gap: 6px }
+h1 { font: 700 2rem/1.1 var(--head); margin: 0; letter-spacing: .01em; text-wrap: balance }
+h2 { font: 600 .78rem/1 var(--sans); text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 0 0 8px }
+header p { margin: 0; color: var(--muted); max-width: 72ch }
+a { color: var(--accent) }
+.chips { display: flex; flex-wrap: wrap; gap: 6px }
+.chip { font: 500 .9rem var(--sans); border: 1px solid var(--rule); background: var(--panel); color: var(--ink);
+  padding: 6px 12px; border-radius: 999px; cursor: pointer }
+.chip[aria-pressed="true"] { background: var(--ink); color: var(--bg); border-color: var(--ink) }
+.chip:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 2px }
+.grid { display: grid; grid-template-columns: minmax(0, 340px) minmax(0, 1fr); gap: 18px; align-items: start }
+@media (max-width: 900px) { .grid { grid-template-columns: minmax(0, 1fr) } }
+.panel { background: var(--panel); border: 1px solid var(--rule); border-radius: 10px; padding: 14px; min-width: 0 }
+.stack { display: grid; gap: 12px; min-width: 0 }
+label { font-size: .8rem; color: var(--muted); display: grid; gap: 4px }
+input, select, textarea { font: 500 .85rem var(--mono); color: var(--ink); background: var(--bg);
+  border: 1px solid var(--rule); border-radius: 6px; padding: 6px 8px; width: 100%; min-width: 0 }
+textarea { resize: vertical; min-height: 2.6em }
+.hart { border-left: 4px solid var(--hc); padding-left: 10px; display: grid; gap: 6px }
+.hart .name { font: 600 .9rem var(--sans); color: var(--hc) }
+.row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px }
+button { font: 600 .88rem var(--sans); border-radius: 6px; border: 1px solid var(--rule); background: var(--panel);
+  color: var(--ink); padding: 7px 12px; cursor: pointer }
+button.primary { background: var(--accent); color: var(--bg); border-color: var(--accent) }
+.bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center }
+.bar .grow { flex: 1 1 160px; min-width: 0 }
+.ticknum { font: 500 .85rem var(--mono); font-variant-numeric: tabular-nums; color: var(--muted); min-width: 11ch }
+.scope { width: 100%; overflow-x: auto }
+canvas { display: block; width: 100%; height: auto }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px }
+.card { border: 1px solid var(--rule); border-top: 4px solid var(--hc); border-radius: 8px; padding: 10px; min-width: 0; display: grid; gap: 4px }
+.card .t { font: 600 .9rem var(--sans); color: var(--hc) }
+.card .ins { font: 500 .8rem var(--mono); overflow-wrap: anywhere }
+.card .bytes { font: .8rem var(--mono); color: var(--muted); overflow-wrap: anywhere; font-variant-numeric: tabular-nums }
+.pill { display: inline-block; font: 600 .72rem var(--sans); padding: 1px 8px; border-radius: 999px; background: var(--chip); color: var(--muted) }
+.pill.bad { background: var(--warn); color: var(--bg) }
+.pill.good { background: var(--ok); color: var(--bg) }
+.listing { font: .8rem/1.55 var(--mono); max-height: 520px; overflow: auto; border: 1px solid var(--rule); border-radius: 8px }
+.listing table { border-collapse: collapse; width: 100% }
+.listing td { padding: 0 8px; white-space: pre; vertical-align: top }
+.listing td.n { color: var(--muted); text-align: right; width: 3ch; font-variant-numeric: tabular-nums }
+.listing td.m { width: 64px }
+.listing tr.lab td { color: var(--accent); font-weight: 600 }
+.listing tr.here td.i { background: var(--chip) }
+.dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--hc); margin-right: 3px; vertical-align: -1px }
+.rd { color: var(--warn); font-weight: 600 }
+.note { color: var(--muted); font-size: .82rem; max-width: 72ch }
+.err { color: var(--warn); font: .8rem var(--mono); white-space: pre-wrap }
+.facts { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: .82rem; color: var(--muted) }
+.facts b { color: var(--ink); font-weight: 600 }
+@media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto } }
+</style>
+
+<div class="wrap">
+  <header>
+    <h1>Janus Live</h1>
+    <p>One program per protocol, run by every hart on the bus: the same 48 words make a sender, a receiver
+      and a witness that checks the traffic. Pick a protocol, change what each hart has to send, break a bit,
+      and watch the wires. This runs the Janus model in your browser, checked tick for tick against the Python
+      model that the chip's Verilog is checked against.</p>
+  </header>
+
+  <nav class="chips" id="protos" aria-label="Protocol"></nav>
+
+  <div class="grid">
+    <section class="panel stack" aria-label="Set-up">
+      <div>
+        <h2>Run</h2>
+        <label for="preset">Example<select id="preset"></select></label>
+      </div>
+      <p class="note" id="about"></p>
+      <div class="stack" id="harts"></div>
+      <label for="ticks">Ticks to simulate<input id="ticks" type="number" min="10" max="200000" step="10"></label>
+      <div class="bar">
+        <button class="primary" id="run">Run</button>
+        <button id="reset">Reset example</button>
+      </div>
+      <p class="note">Queues take bytes in hex, separated by spaces, and the words STOP and RESTART.
+        A fault number makes that hart an adversary: it drives the wrong level once, on the timed bit it owns
+        with that number, counting from 0.</p>
+    </section>
+
+    <section class="stack" aria-label="Capture">
+      <div class="panel stack">
+        <div class="bar">
+          <button id="play" aria-label="Play">Play</button>
+          <button id="step" aria-label="Step one tick">Step</button>
+          <input class="grow" id="scrub" type="range" min="0" max="0" value="0" aria-label="Tick">
+          <span class="ticknum" id="tickno">tick 0</span>
+        </div>
+        <div class="bar">
+          <label for="zoom" class="grow">Window<input id="zoom" type="range" min="40" max="4000" value="600"></label>
+          <label for="speed" class="grow">Speed<input id="speed" type="range" min="1" max="400" value="40"></label>
+        </div>
+        <div class="scope"><canvas id="wave" height="240" aria-label="Waveforms"></canvas></div>
+        <div class="facts" id="facts"></div>
+      </div>
+      <div class="cards" id="cards"></div>
+      <div class="panel stack">
+        <div class="bar">
+          <h2 style="margin:0">Program</h2>
+          <span class="note" id="progfacts"></span>
+          <span class="grow"></span>
+          <button id="edit">Edit program</button>
+        </div>
+        <div class="listing" id="listing"></div>
+        <div id="editor" hidden class="stack">
+          <textarea id="source" rows="22" spellcheck="false" aria-label="Program source"></textarea>
+          <div class="bar"><button class="primary" id="assemble">Assemble and run</button>
+            <button id="revert">Back to the original</button></div>
+          <div class="err" id="asmerr"></div>
+          <p class="note">One instruction per line, a label as <code>name:</code>. Arguments are
+            <code>key=value</code>; a flag such as <code>clocked</code> stands alone. A role-dependent instruction
+            (choice, match, a claim with otherwise, a stream, a lose_to) is marked in the listing; the rules allow
+            three. The chip holds 64 words; the rules allow 48.</p>
+        </div>
+      </div>
+    </section>
+  </div>
+</div>
+
+<script src="janus_model.js"></script>
+<script src="programs.js"></script>
+<script>
+"use strict";
+const {Bus, Hart, WITNESS} = window.JanusModel;
+const PROGS = window.JANUS_PROGRAMS;
+const $ = (id) => document.getElementById(id);
+const HC = ["--h0", "--h1", "--h2"];
+const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+const hex = (b) => (typeof b === "number" ? b.toString(16).toUpperCase().padStart(2, "0") : b);
+
+// ---- Program text: show a program as assembly, and read it back ----------
+const ARGS = {
+  set: [["pin"], ["owner"], ["val", null]],
+  bits: [["pin"], ["owner"], ["n", 1], ["src", "tx"], ["dwell", 1], ["sync", false], ["clocked", false],
+         ["stream", false], ["free", false], ["brk", false], ["keep", false]],
+  claim: [["party"], ["pin"], ["otherwise", null]],
+  load: [["party"], ["imm", null], ["keep", false]],
+  store: [["party"], ["lane", 0]],
+  branch: [["cond"], ["label"]],
+  choice: [["party"], ["on"], ["label"]],
+  match: [["party"], ["shift", 0]],
+  counter: [["n", null], ["mask", 0], ["cap", 0]],
+};
+const fmtVal = (v) => Array.isArray(v) ? "[" + v.map(fmtVal).join(",") + "]"
+  : v === null ? "null" : typeof v === "number" ? (v > 9 ? "0x" + v.toString(16) : String(v)) : String(v);
+function fmtIns(ins) {
+  if (ins.op === "mode") return "mode " + Object.entries(ins.args).map(([k, v]) => `${k}=${fmtVal(v)}`).join(" ");
+  const parts = [ins.op];
+  for (const [k, def] of ARGS[ins.op]) {
+    const v = ins.args[k];
+    if (typeof def === "boolean") { if (v) parts.push(k); }
+    else if (def === undefined || JSON.stringify(v) !== JSON.stringify(def)) parts.push(`${k}=${fmtVal(v)}`);
+  }
+  return parts.join(" ");
+}
+function roleDependent(ins) {
+  const a = ins.args;
+  return ins.op === "choice" || ins.op === "match" || (ins.op === "claim" && a.otherwise != null)
+    || (ins.op === "bits" && a.stream) || (ins.op === "mode" && (a.lose_to || a.on_break != null));
+}
+function progText(p) {
+  const lines = ["pins " + Object.entries(p.pins).map(([k, od]) => `${k}=${od ? "open" : "push"}`).join(" ")];
+  for (const [[pin, to], level, go] of p.traps)
+    lines.push(`trap edge=[${pin},${to}]` + (level ? ` level=[${level[0]},${level[1]}]` : "") + ` goto=${go}`);
+  for (const [pin, val, ticks, go] of p.holds) lines.push(`hold pin=${pin} val=${val} ticks=${ticks} goto=${go}`);
+  const at = {};
+  for (const [name, i] of Object.entries(p.labels)) (at[i] = at[i] || []).push(name);
+  p.code.forEach((ins, i) => { (at[i] || []).forEach((n) => lines.push(n + ":")); lines.push("    " + fmtIns(ins)); });
+  (at[p.code.length] || []).forEach((n) => lines.push(n + ":"));
+  return lines.join("\n");
+}
+function parseVal(s) {
+  if (s === "null") return null;
+  if (s === "true") return true;
+  if (s === "false") return false;
+  if (s.startsWith("[")) {
+    if (!s.endsWith("]")) throw new Error(`a list needs a closing ]: ${s}`);
+    const inner = s.slice(1, -1).trim();
+    return inner ? inner.split(",").map((x) => parseVal(x.trim())) : [];
+  }
+  if (/^-?(0x[0-9a-f]+|\d+)$/i.test(s)) return Number(s);
+  return s;
+}
+function parseProg(text, name) {
+  const p = {name, pins: {}, code: [], labels: {}, traps: [], holds: []};
+  text.split("\n").forEach((raw, ln) => {
+    const line = raw.replace(/#.*/, "").trim();
+    if (!line) return;
+    const where = `line ${ln + 1}: `;
+    try {
+      if (/^[A-Za-z_]\w*:$/.test(line)) { p.labels[line.slice(0, -1)] = p.code.length; return; }
+      const [op, ...rest] = line.split(/\s+/);
+      const kv = {}, flags = [];
+      for (const t of rest) {
+        const eq = t.indexOf("=");
+        if (eq < 0) flags.push(t); else kv[t.slice(0, eq)] = parseVal(t.slice(eq + 1));
+      }
+      if (op === "pins") { for (const [k, v] of Object.entries(kv)) p.pins[k] = v === "open"; return; }
+      if (op === "trap") { p.traps.push([kv.edge, kv.level || null, kv.goto]); return; }
+      if (op === "hold") { p.holds.push([kv.pin, kv.val, kv.ticks, kv.goto]); return; }
+      if (op === "mode") {
+        if (Object.keys(kv).length !== 1) throw new Error("mode writes exactly one field");
+        p.code.push({op, args: kv}); return;
+      }
+      if (!ARGS[op]) throw new Error(`no instruction called ${op}`);
+      const args = {};
+      for (const [k, def] of ARGS[op]) {
+        if (typeof def === "boolean") args[k] = flags.includes(k) || kv[k] === true;
+        else if (k in kv) args[k] = kv[k];
+        else if (def === undefined) throw new Error(`${op} needs ${k}=`);
+        else args[k] = def;
+      }
+      for (const k of Object.keys(kv)) if (!ARGS[op].some(([a]) => a === k)) throw new Error(`${op} has no ${k}`);
+      for (const f of flags) if (!ARGS[op].some(([a, d]) => a === f && typeof d === "boolean")) throw new Error(`${op} has no flag ${f}`);
+      p.code.push({op, args});
+    } catch (e) { throw new Error(where + e.message); }
+  });
+  if (!Object.keys(p.pins).length) throw new Error("the program needs a pins line");
+  for (const ins of p.code) {
+    for (const k of ["label", "goto"]) if (ins.args[k] != null && !(ins.args[k] in p.labels)) throw new Error(`no label ${ins.args[k]}`);
+    if (ins.args.pin != null && !(ins.args.pin in p.pins)) throw new Error(`no pin ${ins.args.pin}`);
+  }
+  for (const t of p.traps) if (!(t[2] in p.labels)) throw new Error(`no label ${t[2]}`);
+  if (p.code.length > 64) throw new Error(`${p.code.length} instructions: the chip holds 64`);
+  return p;
+}
+
+// ---- State ----------------------------------------------------------------
+let pi = 0, pre = 0, prog = null, sim = null, tick = 0, playing = false, lastFrame = 0, acc = 0;
+
+function partyName(role) { return role === WITNESS ? "witness" : role; }
+function hartTitle(h, i) { return (h.name || (h.role === WITNESS ? "witness" : "role " + h.role)) + (h.role === WITNESS ? "" : ` (${h.role})`); }
+
+function renderProtos() {
+  $("protos").innerHTML = "";
+  PROGS.forEach((p, i) => {
+    const b = document.createElement("button");
+    b.className = "chip"; b.textContent = p.title; b.setAttribute("aria-pressed", i === pi);
+    b.onclick = () => { pi = i; pre = 0; prog = null; load(); };
+    $("protos").appendChild(b);
+  });
+}
+
+function load() {
+  const P = PROGS[pi];
+  renderProtos();
+  $("preset").innerHTML = P.presets.map((x, i) => `<option value="${i}" ${i === pre ? "selected" : ""}>${x.name}</option>`).join("");
+  $("about").textContent = P.about;
+  const X = P.presets[pre];
+  $("harts").innerHTML = X.harts.map((h, i) => `
+    <div class="hart" style="--hc: var(${HC[i]})">
+      <div class="name">${hartTitle(h, i)}</div>
+      <label for="q${i}">Queue (what it sends)<textarea id="q${i}" rows="2">${h.tx.map(hex).join(" ")}</textarea></label>
+      <div class="row2">
+        <label for="a${i}">Address<input id="a${i}" value="${h.addr == null ? "" : "0x" + h.addr.toString(16)}" placeholder="none"></label>
+        <label for="f${i}">Fault on bit<input id="f${i}" value="${h.fault == null ? "" : h.fault}" placeholder="none"></label>
+      </div>
+    </div>`).join("");
+  $("ticks").value = X.ticks;
+  if (!prog) prog = P.prog;
+  $("source").value = progText(prog);
+  run();
+}
+
+function readHarts() {
+  const X = PROGS[pi].presets[pre];
+  return X.harts.map((h, i) => {
+    const tx = $("q" + i).value.split(/[\s,]+/).filter(Boolean).map((t) => {
+      const u = t.toUpperCase();
+      if (u === "STOP" || u === "RESTART") return u;
+      const digits = u.replace(/^0X/, "");
+      if (!/^[0-9A-F]{1,2}$/.test(digits)) throw new Error(`${hartTitle(h, i)}: ${t} is not a byte in hex`);
+      return parseInt(digits, 16);
+    });
+    const a = $("a" + i).value.trim(), f = $("f" + i).value.trim();
+    return {role: h.role, tx, addr: a ? Number(a.startsWith("0x") ? a : "0x" + a) : null,
+            fault: f ? Number(f) : null, name: hartTitle(h, i)};
+  });
+}
+
+// ---- Simulation: run it all, keep every tick ------------------------------
+function run() {
+  let harts;
+  try { harts = readHarts(); $("asmerr").textContent = ""; }
+  catch (e) { $("facts").innerHTML = `<span class="err">${e.message}</span>`; return; }
+  const ticks = Math.max(10, Math.min(200000, Number($("ticks").value) || 1000));
+  const bus = new Bus(prog.pins);
+  const hs = harts.map((h) => new Hart(prog, h.role, bus, h.addr, h.tx, h.fault));
+  bus.add(...hs);
+  const rec = hs.map(() => ({pc: new Uint8Array(ticks), viol: new Uint8Array(ticks), nrx: new Uint16Array(ticks),
+                             nseen: new Uint16Array(ticks), drive: {}, role: new Array(ticks)}));
+  const pins = Object.keys(prog.pins);
+  rec.forEach((r) => pins.forEach((p) => (r.drive[p] = new Int8Array(ticks))));
+  for (let t = 0; t < ticks; t++) {
+    bus.tick();
+    hs.forEach((h, i) => {
+      const r = rec[i];
+      r.pc[t] = h.pc; r.viol[t] = h.violations; r.nrx[t] = h.rx_q.length; r.nseen[t] = h.seen.length; r.role[t] = h.role;
+      for (const p of pins) { const v = h.out[p]; r.drive[p][t] = v == null ? -1 : v; }
+    });
+  }
+  sim = {ticks, harts, hs, rec, pins, trace: bus.trace, contentions: bus.contentions};
+  tick = ticks - 1;
+  $("scrub").max = ticks - 1;
+  renderListing();
+  show();
+}
+
+// ---- Drawing ------------------------------------------------------------
+function draw() {
+  const cv = $("wave"), dpr = window.devicePixelRatio || 1;
+  const w = cv.clientWidth || 600;
+  const rows = sim.pins.length, laneH = 34, bytesH = 22 * sim.harts.length, top = 8, left = 64;
+  const h = top + rows * laneH + bytesH + 18;
+  cv.width = w * dpr; cv.height = h * dpr; cv.style.height = h + "px";
+  const g = cv.getContext("2d");
+  g.scale(dpr, dpr);
+  g.clearRect(0, 0, w, h);
+  const span = Number($("zoom").value);
+  const end = Math.min(sim.ticks, Math.max(tick + 1, span));
+  const start = Math.max(0, end - span);
+  const x = (t) => left + (t - start) * (w - left - 8) / span;
+  g.font = `500 12px ${css("--mono") || "monospace"}`;
+  // Grid: a line every power-of-ten-ish tick step.
+  const fits = Math.max(2, Math.floor((w - left) / 52));   // labels at least 52 px apart
+  const step = [10, 20, 50, 100, 200, 500, 1000, 2000, 5000].find((s) => span / s <= fits) || 10000;
+  g.strokeStyle = css("--grid"); g.lineWidth = 1; g.fillStyle = css("--muted");
+  for (let t = Math.ceil(start / step) * step; t < end; t += step) {
+    g.beginPath(); g.moveTo(x(t), top); g.lineTo(x(t), h - 14); g.stroke();
+    g.fillText(String(t), x(t) + 2, h - 3);
+  }
+  sim.pins.forEach((p, row) => {
+    const y0 = top + row * laneH, hi = y0 + 6, lo = y0 + laneH - 8;
+    g.fillStyle = css("--ink"); g.fillText(p, 4, y0 + laneH / 2 + 4);
+    g.fillStyle = css("--muted"); g.fillText(sim.pins.length && prog.pins[p] ? "od" : "pp", 4, y0 + laneH / 2 + 16);
+    let prevY = null, prevC = null;
+    for (let t = start; t < end; t++) {
+      const v = sim.trace[t][p];
+      // Who drives it: the hart pulling it low, or driving it, or nobody.
+      let who = -1;
+      sim.rec.forEach((r, i) => { const d = r.drive[p][t]; if (d === 0 || (d === 1 && !prog.pins[p] && who < 0)) who = i; });
+      const col = who < 0 ? css("--pull") : css(HC[who]);
+      const y = v ? hi : lo;
+      g.strokeStyle = col; g.lineWidth = who < 0 ? 1.5 : 2.5;
+      g.beginPath();
+      if (prevY !== null && prevY !== y) { g.moveTo(x(t), prevY); g.lineTo(x(t), y); }
+      g.moveTo(x(t), y); g.lineTo(x(t + 1), y); g.stroke();
+      prevY = y; prevC = col;
+    }
+  });
+  // Bytes each hart stored or logged, where they landed.
+  sim.harts.forEach((hh, i) => {
+    const y = top + rows * laneH + 6 + i * 22;
+    g.fillStyle = css(HC[i]);
+    const r = sim.rec[i], hs = sim.hs[i];
+    for (let t = Math.max(1, start); t < end; t++) {
+      const items = r.nrx[t] > r.nrx[t - 1] ? hs.rx_q.slice(r.nrx[t - 1], r.nrx[t])
+        : r.nseen[t] > r.nseen[t - 1] ? hs.seen.slice(r.nseen[t - 1], r.nseen[t]) : null;
+      if (items) {
+        const xx = x(t);
+        g.fillRect(xx - 1, y, 2, 14);
+        g.fillText(items.map(hex).join(" "), xx + 4, y + 11);
+      }
+    }
+  });
+  // The cursor.
+  g.strokeStyle = css("--accent"); g.lineWidth = 1.5;
+  g.beginPath(); g.moveTo(x(tick) + 0.5, top); g.lineTo(x(tick) + 0.5, h - 14); g.stroke();
+}
+
+function renderListing() {
+  const at = {};
+  for (const [name, i] of Object.entries(prog.labels)) (at[i] = at[i] || []).push(name);
+  const rows = [];
+  prog.code.forEach((ins, i) => {
+    (at[i] || []).forEach((n) => rows.push(`<tr class="lab"><td class="n"></td><td class="m"></td><td>${n}:</td></tr>`));
+    rows.push(`<tr id="ins${i}"><td class="n">${i}</td><td class="m" id="m${i}"></td><td class="i">${fmtIns(ins)}${roleDependent(ins) ? ' <span class="rd" title="role-dependent">◆</span>' : ""}</td></tr>`);
+  });
+  $("listing").innerHTML = `<table>${rows.join("")}</table>`;
+  const rd = prog.code.filter(roleDependent).length;
+  $("progfacts").textContent = `${prog.code.length} instructions, ${rd} role-dependent`;
+}
+
+function show() {
+  if (!sim) return;
+  $("scrub").value = tick;
+  $("tickno").textContent = `tick ${tick} / ${sim.ticks - 1}`;
+  draw();
+  // Cards: each hart at this tick.
+  $("cards").innerHTML = sim.harts.map((h, i) => {
+    const r = sim.rec[i], hs = sim.hs[i];
+    const pc = r.pc[tick], v = r.viol[tick];
+    const got = hs.rx_q.slice(0, r.nrx[tick]), seen = hs.seen.slice(0, r.nseen[tick]);
+    const role = r.role[tick];
+    return `<div class="card" style="--hc: var(${HC[i]})">
+      <div class="t">${h.name}</div>
+      <div><span class="pill ${v ? "bad" : "good"}">${v} violation${v === 1 ? "" : "s"}</span>
+        ${role !== h.role ? ` <span class="pill">now ${partyName(role)}</span>` : ""}
+        ${hs.arb_lost && tick === sim.ticks - 1 ? ' <span class="pill">lost arbitration</span>' : ""}</div>
+      <div class="ins">${pc}: ${fmtIns(prog.code[pc])}</div>
+      <div class="bytes">${role === WITNESS || h.role === WITNESS ? "logged" : "stored"}: ${(h.role === WITNESS ? seen : got).map(hex).join(" ") || "nothing yet"}</div>
+    </div>`;
+  }).join("");
+  // Listing: a dot for each hart at its instruction.
+  document.querySelectorAll(".listing tr.here").forEach((tr) => tr.classList.remove("here"));
+  prog.code.forEach((_, i) => { const m = $("m" + i); if (m) m.innerHTML = ""; });
+  sim.harts.forEach((h, i) => {
+    const pc = sim.rec[i].pc[tick];
+    const m = $("m" + pc); if (m) m.insertAdjacentHTML("beforeend", `<span class="dot" style="--hc: var(${HC[i]})" title="${h.name}"></span>`);
+    const tr = $("ins" + pc); if (tr) tr.classList.add("here");
+  });
+  const viol = sim.rec.map((r) => r.viol[sim.ticks - 1]);
+  $("facts").innerHTML = `<span><b>${sim.ticks}</b> ticks simulated</span>
+    <span>violations at the end: <b>${viol.join(" / ")}</b></span>
+    <span>push-pull contention: <b>${sim.contentions}</b> tick${sim.contentions === 1 ? "" : "s"}</span>
+    <span>od = open-drain, pp = push-pull; a trace takes the colour of the hart driving it, grey when nobody does</span>`;
+}
+
+// ---- Controls -----------------------------------------------------------
+$("preset").onchange = (e) => { pre = Number(e.target.value); load(); };
+$("run").onclick = run;
+$("reset").onclick = () => { prog = null; load(); };
+$("scrub").oninput = (e) => { tick = Number(e.target.value); playing = false; $("play").textContent = "Play"; show(); };
+$("zoom").oninput = show;
+$("step").onclick = () => { if (sim && tick < sim.ticks - 1) { tick += 1; show(); } };
+$("play").onclick = () => {
+  if (!sim) return;
+  playing = !playing;
+  if (playing && tick >= sim.ticks - 1) tick = 0;
+  $("play").textContent = playing ? "Pause" : "Play";
+  lastFrame = performance.now(); acc = 0;
+  if (playing) requestAnimationFrame(frame);
+};
+function frame(now) {
+  if (!playing) return;
+  acc += (now - lastFrame) * Number($("speed").value) / 100;   // ticks per 100 ms at speed 1
+  lastFrame = now;
+  const n = Math.floor(acc);
+  if (n) { acc -= n; tick = Math.min(sim.ticks - 1, tick + n); show(); }
+  if (tick >= sim.ticks - 1) { playing = false; $("play").textContent = "Play"; return; }
+  requestAnimationFrame(frame);
+}
+$("edit").onclick = () => { const e = $("editor"); e.hidden = !e.hidden; $("edit").textContent = e.hidden ? "Edit program" : "Hide editor"; };
+$("assemble").onclick = () => {
+  try { prog = parseProg($("source").value, PROGS[pi].prog.name); $("asmerr").textContent = ""; run(); }
+  catch (e) { $("asmerr").textContent = e.message; }
+};
+$("revert").onclick = () => { prog = PROGS[pi].prog; $("source").value = progText(prog); $("asmerr").textContent = ""; run(); };
+window.addEventListener("resize", () => sim && show());
+load();
+</script>
