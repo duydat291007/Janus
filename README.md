@@ -68,7 +68,13 @@ Everything below was checked in simulation or by formal proof.
 - UART, SPI, I2C, 1-Wire and CAN base frames run end to end through the host port,
   and 1-Wire also at real 1 us timing using the prescaler.
 - The Verilog matches the Python model tick for tick, and clock for clock with
-  the prescaler set.
+  the prescaler set. It matches on the test programs and on 32,000 random
+  programs against random wires. Each hart is also replayed again after a
+  restart. The random programs reach every line of the hart the tests reach,
+  and every line that can be reached. Of 497 simple bugs planted in the hart,
+  they catch 458. Of the 39 left, 36 cannot change what the hart does. The
+  other 3 need more than the bench can make: a byte queued after a clear, or
+  4,096 bits after a fault.
 - All seven protocol programs are proven whole, each in all three roles at once:
   a sender or controller, a receiver or target, and a witness. Each proof
   runs the program word for word on three real harts.
@@ -214,6 +220,9 @@ and fetches the cell library. Then, from `rtl/`:
 bash chip.sh test
 bash run.sh replay
 bash div_replay.sh
+bash fuzz_run.sh 4000 1   # random programs nobody wrote, model against Verilog
+bash coverage.sh          # which lines of the hart the two replays reach
+python3 mutate_auto.py    # 499 bugs planted mechanically, and who catches them
 bash prove_ind.sh d4
 bash prove_uart.sh
 bash prove_spi.sh
@@ -238,5 +247,6 @@ bash chip.sh synth
 The cocotb tests run from `test/` with `make`, and drive the chip through the
 same host driver a microcontroller uses.
 
-GitHub runs the model tests, the replay and the chip scenarios on every push
+GitHub runs the model tests, the replay, 2,000 random programs with a new
+seed each time, and the chip scenarios on every push
 (`.github/workflows/verify.yaml`), next to the Tiny Tapeout build.

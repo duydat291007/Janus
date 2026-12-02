@@ -318,6 +318,9 @@
                 // Under NRZI the awaited change is away from the level last sampled.
                 yield* this._sync_bit(pin, nrzi ? 1 - this.armed[pin] : src);
             } else {
+                // A bit that follows another of this instruction, or a stuff bit,
+                // starts on the tick after the one before it ended at the soonest.
+                if ((this.k > 0 || data !== null) && this.now >= this.edge) yield;
                 while (this.now < this.edge) { this._resync(val); yield; }
                 if (this.now > this.edge) this.edge = this.now;   // idle or late: this bit sets the timing
                 if (mine) {
@@ -370,7 +373,7 @@
             const feedback = seen ^ (Math.floor(this.crc / 2 ** (width - 1)) & 1);
             this.crc = (this.crc * 2) % (2 ** width);
             if (feedback) this.crc ^= this.cfg.poly;
-            this.run_len = seen === this.run_val ? this.run_len + 1 : 1;
+            this.run_len = seen === this.run_val ? (this.run_len + 1) & 15 : 1;   // 4 bits, wraps
             this.run_val = seen;
             if (this.run_len === (stuff & 15) && (seen || !(stuff & ONES))) {
                 const extra = yield* this._timed_bit(pin, owner, 1 - seen, dwell, false, false, true);
@@ -413,9 +416,13 @@
         }
 
         _store_incoming(lanes) {
+            let stored = null;   // the receive queue takes one byte a store
             lanes.forEach(([pin, owner], i) => {
-                if (!this._mine(owner)) (this.role === WITNESS ? this.seen : this.rx_q).push(this.rx[i]);
+                if (this._mine(owner)) return;
+                if (this.role === WITNESS) this.seen.push(this.rx[i]);
+                else stored = this.rx[i];
             });
+            if (stored !== null) this.rx_q.push(stored);
         }
 
         _refill(lanes, keep) {

@@ -53,6 +53,21 @@ checker.
   `check_sync.py` checks only the first of those two.
 - Between two timed bits there is room for a few instructions: with 16 ticks
   per bit, at most 7. More than that makes the next bit late.
+- A bit that follows another of the same instruction, or a stuff bit, starts
+  at its edge, but no sooner than the tick after the bit before it ended.
+  That bit ends past the next edge only when an open-drain owner is held off
+  by another party, or when a `sync` bit is 1 or 2 ticks long.
+
+### Program rules
+
+Behaviour outside these rules is not defined, and the random-program check
+(`rtl/fuzz_vectors.py`) stays inside them:
+
+- A program never runs past its last word: it ends in a jump.
+- It sets the CRC `width` to 1 to 16 before it turns stuffing on or uses the
+  CRC, and sets `clk`, `clk_owner` and `on_error` before it needs them.
+- It takes STOP and RESTART entries with `choice`; it never loads one as data.
+- A timed bit is never sent on the bit's own `pair` pin.
 
 ## Instruction words
 
@@ -110,7 +125,8 @@ If the owner is mine, apply it. Takes one tick.
   listener the bit it sampled, so a bit corrupted on the wire fails the
   listener CRC check. A missing stuff bit counts a violation and jumps to
   `on_error`. With the ones-only flag, only a run of 1s is counted and the
-  stuffed bit is a 0, as USB needs.
+  stuffed bit is a 0, as USB needs. The run count has 4 bits and wraps, which
+  matters only after a stuffing error leaves a run past the stuffing length.
 - **Pair:** with `pair` set in `mode`, the owner drives a second pin as the
   complement of the bit, and releasing the bit releases both.
 - **NRZI:** with `nrzi` set, a 0 is a change of level and a 1 is none. The
@@ -129,7 +145,9 @@ If the owner is mine, apply it. Takes one tick.
 - **Clocked bits:** the clock owner drives the clock pin; everyone shifts data
   on the clock edges selected by `cpol` and `cpha`. A second data lane is
   available through `lane2`. `stream` refills and stores between bytes without
-  a gap, and only the clock owner decides to stop. With `keep`, a refill
+  a gap, and only the clock owner decides to stop. The receive queue takes one
+  byte a store, so a party that owns neither lane stores the second lane's
+  byte; a witness logs both. With `keep`, a refill
   leaves its byte in the queue until the byte's last bit is out, so a party
   that follows the clock loses nothing when the clock owner stops.
 

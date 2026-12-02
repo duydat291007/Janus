@@ -55,6 +55,9 @@ echo "--- SWD harness simulation"; bash sim_swd.sh 2>&1 | tail -3
 echo "--- prescaler proof bugs"; echo "broke $(grep -c BROKE "$OUT/f_prescale.txt")"; grep -vE "^BROKE" "$OUT/f_prescale.txt" | cut -c1-80
 echo "--- prescaler proof"; timeout 1800 bash prove_prescale.sh 2>&1 | grep -E "DONE" | sed 's/.*\] *//' | cut -c1-40
 echo "--- prescaler cover"; PRESCALE_TASK=cover timeout 1800 bash prove_prescale.sh 2>&1 | grep -E "DONE" | sed 's/.*\] *//' | cut -c1-40
+echo "--- random programs on the Verilog"; bash fuzz_run.sh 4000 1 2>&1 | tail -1
+echo "--- hart coverage"; bash coverage.sh "$OUT/fuzz/vec" 2>&1 | sed -n '/lines with coverage points/,$p'
+echo "--- automatic hart bugs"; python3 mutate_auto.py "$OUT/fuzz/vec" 2>&1 | grep -E "^(SURVIVED|bugs)"
 echo "--- UART proof"; timeout 2400 bash prove_uart.sh 2>&1 | grep -E "DONE" | sed 's/.*\] *//' | cut -c1-40
 echo "--- UART harness simulation"; bash sim_uart.sh 2>&1 | tail -3
 L="$HOME/janus-tools/build/ind"

@@ -36,5 +36,8 @@ jobs:
       - name: Replay every recorded hart on the Verilog, tick for tick
         run: cd rtl && bash run.sh replay
 
+      - name: Random programs on the Verilog, tick for tick, a new seed each run
+        run: cd rtl && bash fuzz_run.sh 2000 ${{ github.run_number }}
+
       - name: Chip scenarios through the host port
         run: cd rtl && bash chip.sh test

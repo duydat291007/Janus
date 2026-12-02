@@ -474,6 +474,13 @@ class Hart:
             # Under NRZI the awaited change is away from the level last sampled.
             yield from self._sync_bit(pin, 1 - self.armed[pin] if nrzi else src)
         else:
+            # A bit that follows another of this instruction, or a stuff bit,
+            # starts on the tick after the one before it ended at the soonest,
+            # as in the hardware. It matters only when that bit ended at or
+            # past this one's edge: an owner held off by someone else, or a
+            # sync bit of 1 or 2 ticks.
+            if (self.k > 0 or data is not None) and self.now >= self.edge:
+                yield
             while self.now < self.edge:
                 self._resync(val)
                 yield
@@ -533,7 +540,9 @@ class Hart:
         self.crc = (self.crc << 1) & ((1 << width) - 1)
         if feedback:
             self.crc ^= self.cfg["poly"]
-        self.run_len = self.run_len + 1 if seen == self.run_val else 1
+        # The run count has 4 bits and wraps, as in the hardware. Only a run
+        # left past the stuffing length by a stuffing error gets that far.
+        self.run_len = (self.run_len + 1) & 15 if seen == self.run_val else 1
         self.run_val = seen
         if self.run_len == stuff & 15 and (seen or not stuff & ONES):
             extra = yield from self._timed_bit(pin, owner, 1 - seen, dwell, False, False,
@@ -573,9 +582,17 @@ class Hart:
                 yield
 
     def _store_incoming(self, lanes):
+        stored = None
         for i, (pin, owner) in enumerate(lanes):
             if not self._mine(owner):
-                (self.seen if self.role == WITNESS else self.rx_q).append(self.rx[i])
+                if self.role == WITNESS:
+                    self.seen.append(self.rx[i])
+                else:
+                    # The receive queue takes one byte a store, so a party
+                    # that owns neither lane keeps the second lane's byte.
+                    stored = self.rx[i]
+        if stored is not None:
+            self.rx_q.append(stored)
 
     def _refill(self, lanes, keep):
         if any(self._mine(owner) for pin, owner in lanes):

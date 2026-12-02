@@ -2629,3 +2629,154 @@ first instruction, which is how `protocols.onewire(div)` sets it for 1-Wire
 at its real 1 us timing (`div=24` at 25 MHz). The second step could be made
 formal by running each protocol proof on the prescaler-free hart with that
 instruction in front; it is not done.
+
+## Random programs against the Verilog
+
+The replay (`rtl/run.sh`) checks the hart's Verilog against the Python model
+on the programs in this repository. Those programs are written to work, so
+they leave most of what a hart can be told to do untried. This checks the
+two on programs nobody wrote.
+
+### Method
+
+`rtl/fuzz_vectors.py` draws a random program for one hart:
+
+- 1 to 4 pins, each open-drain or push-pull;
+- 6 to 40 words of any instruction, with every `mode` field, timed and
+  clocked bits, breaks, `sync` and `free` bits, any owner, claims, loads,
+  stores, every branch condition, `choice`, `match` and counters;
+- 0 to 2 edge traps and 0 to 2 hold traps.
+
+The hart runs it in any role (A, B or witness) at any address, with 0 to 16
+queue entries, sometimes STOP or RESTART, and sometimes an adversary fault.
+
+The other side is no program. A random party holds each pin released, low
+or high for random times, at a pace drawn for each pin: glitches of 1 tick,
+levels held for hundreds of ticks, or silence. Sometimes it wins a
+push-pull pin the hart also drives, so the hart reads a level it is not
+driving.
+
+Each program runs 1,000 or 3,000 ticks, and one in a hundred runs 70,000
+ticks, enough for a hold count to reach its top. Every program has its own
+seed (`seed/index`), so any one can be rebuilt alone.
+
+The recording is in the replay's format, and `rtl/tb_replay.v` demands the
+same:
+
+- on every tick: the pins, the violation count and every byte received;
+- at the end: the witness log, the prescaler, the arbitration flag and how
+  many queue entries are left.
+
+`rtl/fuzz_run.sh` records and replays them, and CI runs 2,000 with a new
+seed on every push.
+
+Programs stay inside the rules now in `docs/ISA.md` ("Program rules"):
+
+- a program ends in a jump;
+- it sets the CRC width, the clock pin and owner and the error target before
+  it needs them;
+- it never loads a STOP or RESTART as data;
+- it never sends a timed bit on that bit's own `pair` pin.
+
+Outside these rules the model is not defined, or crashes. A draw that
+loads a STOP or RESTART as data is thrown away and drawn again.
+
+### Findings
+
+Three differences between the model and the Verilog, in behaviour no
+program here reached. The hart is what is proven and what is built, so the
+model (and its JavaScript port for Janus Live) was changed to match it:
+
+1. A bit that follows another bit of the same instruction, or a stuff bit,
+   starts no sooner than the tick after the one before it ended. The model
+   started it on that same tick. They differ only when the bit before ends
+   at or past the next edge: an open-drain owner held off by another party,
+   or a `sync` bit of 1 or 2 ticks.
+2. The stuffing run count has 4 bits and wraps. The model's count did not.
+   They differ only after a stuffing error leaves a run past the stuffing
+   length.
+3. A party that owns neither clocked lane stores only the second lane's
+   byte: the receive queue takes one byte a store. The model stored both.
+   A witness logs both, in the model and the hart.
+
+After the model changes, every test suite passes: hart 42, 1-Wire 9, CAN 16,
+USB 20, adversary 6, SWD 8, and `check_sync`. The replay passes 782 of 782,
+and the JavaScript port matches the Python model on all 792 harts.
+
+The check also found three faults of its own, now fixed:
+
+- The bench held the wires at FF in reset, so an idle-low pin looked like a
+  falling edge on the first tick. It now holds the first recorded levels, as
+  the model does.
+- A timed bit sent on its own pair pin is overwritten by its complement.
+  This is now a program rule.
+- The first planted-bug run showed what the bench did not look at:
+  - Bugs in losing arbitration survived, because nothing checked the
+    arbitration flag or the queue at the end of a run. Both are checked now.
+  - Every bug in the reset that runs when the host stops a hart survived,
+    because the bench reset each hart only once. On the chip the host
+    stops and starts harts with their run bits (`rst = !run`).
+
+  With `+twice` the bench now replays each hart a second time after
+  stopping it, and the second run must match the model just as the first
+  did. `fuzz_run.sh` and the planted-bug run use it.
+
+### Results
+
+- **Programs:** 32,000 random programs (seeds 1 to 8, 4,000 each), 83.8 million
+  ticks, each replayed twice. Every program matches the model tick for
+  tick. So do all 782 test harts replayed twice.
+- **Coverage** (`rtl/coverage.sh`, Verilator line coverage, which counts
+  each arm of every `if` and `case`):
+  - Of the 486 lines of `rtl/janus_hart.v` with a coverage point, the tests
+    miss 8. The random programs reach 4 of those: a keep refill in a
+    stream, the plain pop beside it, and both hold counts stopping at 65535.
+  - The random programs reach every line the tests reach.
+  - The 4 lines nobody reaches cannot be reached:
+    - the `default` arms for a `mode` field number, a branch condition and
+      a host register address that no instruction or host write uses;
+    - line 741. It moves a late edge up to now in a state where line 547
+      has already done so. It is dead code, left as it is.
+  - Verilator's expression coverage was tried and dropped: it reported
+    conditions as never met that a `$display` probe showed were met.
+- **Planted bugs** (`rtl/mutate_auto.py`): every simple change at every
+  site of the hart's logic, 499 bugs:
+  - `==` and `!=`, `&&` and `||`, `1'b0` and `1'b1`, `+` and `-`, `<` and
+    `>` swapped;
+  - `^` made `|`;
+  - a `!` or `~` dropped;
+  - an assignment deleted.
+
+  Of the 497 that compile, the test vectors catch 427 and the random
+  programs 458. Every bug the tests catch is also caught by the random
+  programs. Each of the 39 left was read against the code:
+  - 36 cannot change what the hart does:
+    - 17 power-on values that reset overwrites before use: the chip keeps a
+      hart in reset from power-on until the host sets its run bit;
+    - 4 values set again before anything reads them:
+      - the CRC and run state, which a program sets before use;
+      - a pin's value, read only while the pin is driven;
+      - `fire_to` and `partial`;
+    - 5 assignments of a value the variable already has: `fired` twice,
+      the clock `level` twice, and `run_valid`;
+    - 4 stuff-bit flags left set when a bit jumps away: the next `bits`
+      clears them before reading;
+    - 3 run-count changes that give the same run;
+    - the keep counter counting up: it only ever starts at 8, and 4 bits
+      reach 0 from 8 in 8 steps either way;
+    - the undefined branch condition, 2 bugs.
+  - 3 need what the bench cannot make:
+    - an adversary fault firing again (2 bugs): its count wraps only
+      after 4,096 more bits;
+    - a keep count left after losing arbitration (1 bug): it matters
+      only if the host queues a byte after the clear, and the bench's
+      queue is filled once.
+
+### Limits
+
+- **This is testing, not proof.** It samples programs, and it samples the
+  wires.
+- **The other side is one random party.** It is not a second hart, so
+  timing between two programs is left to the protocol proofs.
+- **The queues are fixed.** Queue entries are fixed before the run, so the
+  host never adds to the transmit queue mid-run.

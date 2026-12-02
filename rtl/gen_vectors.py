@@ -75,7 +75,9 @@ def write_hart(hart, base):
             len(hart.start_tx), *encode.config_words(prog), hart.seen_hash,
             hart.tx_hold & 0xFFFF, hart.tx_hold >> 16, ticks >> 16,
             hart.cfg["div"],   # the prescaler the program leaves set
-            hart.rec_fault]    # the adversary's fault register
+            hart.rec_fault,    # the adversary's fault register
+            int(hart.arb_lost),   # at the end: lost arbitration at some point
+            len(hart.tx_q)]       # at the end: entries still queued to send
     with open(base + ".meta", "w") as f:
         f.writelines(f"{w:04x}\n" for w in meta)
 
