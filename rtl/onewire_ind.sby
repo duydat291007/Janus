@@ -1,5 +1,6 @@
 [tasks]
 h8
+div
 
 [options]
 mode prove
@@ -11,7 +12,8 @@ smtbmc bitwuzla
 
 [script]
 read -formal janus_hart.v
-read -formal onewire_ind.sv
+h8: read -formal onewire_ind.sv
+div: read -formal -DDIV onewire_ind.sv
 prep -top onewire_ind
 
 [files]

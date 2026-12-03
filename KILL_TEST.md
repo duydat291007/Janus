@@ -2626,9 +2626,63 @@ What this carries to the protocol proofs, in two steps:
 
 So the protocol proofs hold for a program that sets the prescaler as its
 first instruction, which is how `protocols.onewire(div)` sets it for 1-Wire
-at its real 1 us timing (`div=24` at 25 MHz). The second step could be made
-formal by running each protocol proof on the prescaler-free hart with that
-instruction in front; it is not done.
+at its real 1 us timing (`div=24` at 25 MHz).
+
+### Step 2 proven for 1-Wire
+
+1-Wire is the one program here that sets a prescaler, so for it the second
+step is now proven, not argued.
+
+`rtl/prove_onewire_div.sh` runs the 1-Wire proof on the program exactly as
+`protocols.onewire(24)` makes it: `mode div=24` in front, then the proven
+30 words. Two things are checked before the solver starts:
+
+- `rtl/gen_onewire_rom.py 24` stops unless the program is that one extra
+  word followed by the proven program, every word and both trap registers
+  moved one word higher.
+- The harts have their prescaler line turned off, the same one-line change
+  the prescaler proof makes, behind the same check that nothing else reads
+  the setting.
+
+The harness is `onewire_ind.sv` built with `DIV`. It differs from the plain
+proof only at the first word:
+
+- the hart starts there;
+- its states are those the plain proof allows at its own first word;
+- after it, the prescaler setting reads 24 on every hart.
+
+Every claim of the 1-Wire proof holds. The proof closes by k-induction at
+depth 12 in 35 seconds with Bitwuzla.
+
+Planted bugs (`rtl/mutate_onewire_div.sh`): all 5 break it.
+
+- In the hart:
+  - the prescaler left on;
+  - the `mode` write storing a wrong setting;
+  - the `mode` write ignoring the setting.
+- In the proof:
+  - the setting expected to stay 0;
+  - the first word claimed never to run.
+
+With the first step, 1-Wire at its real timing is proven end to end: three
+real harts with the prescaler at 24 run, clock for clock, as three
+prescaler-free harts clocked on their ticks, and those meet every claim of
+the 1-Wire proof.
+
+#### Finding: the argued step has a gap
+
+A trap that fires before the first word runs takes the hart past
+`mode div`, and that hart then runs without its prescaler while the others
+are slowed. The first word runs on the second tick after reset (the first
+is the boot), and a tick on which a trap fires is spent on its jump.
+
+So any program with one of these can lose its prescaler at the start:
+
+- an edge trap, if the wire changes in those first two ticks;
+- a hold trap of 2 ticks or fewer.
+
+1-Wire's two hold traps are 130 and 300 ticks, and the proof above covers
+it. No other program here sets a prescaler.
 
 ## Random programs against the Verilog
 
@@ -2780,3 +2834,34 @@ The check also found three faults of its own, now fixed:
   timing between two programs is left to the protocol proofs.
 - **The queues are fixed.** Queue entries are fixed before the run, so the
   host never adds to the transmit queue mid-run.
+
+## The full check again, on ba26c2c
+
+`rtl/final_check.sh` and the checks before it ran end to end again on
+ba26c2c, the design as it now stands. This adds everything since the first
+run: the chip proof, SWD, the prescaler and the random programs. The 1-Wire
+proof at real timing ran on its own, from the same files, right after.
+
+| | Result |
+|---|---|
+| Model tests | 42, 9, 16, 20, 8 and 6 pass; the sync checker finds 13 sync bits, none outside the rule |
+| Chip scenarios | 70 of 70, 1,028 byte checks; the queue test; cocotb 6 of 6 |
+| Hart replay | 782 of 782; again with the prescaler at 7, 782 of 782 |
+| Chip planted bugs | 29 of 29 caught |
+| Hart planted bugs | 41 of 41 caught, over 5,187,072 replayed ticks |
+| Subset proof | passes at `dwell` 4, fails at 3; 29 of 30 bugs, 1 expected survivor; all 13 coverage points |
+| UART proof | passes; 37 of 39 bugs, 2 expected survivors; simulation 24 runs clean |
+| SPI proof | passes; 55 of 56 bugs, 1 expected survivor; simulation 52 runs clean |
+| 1-Wire proof | passes; 59 of 59 bugs; simulation 20 runs clean |
+| 1-Wire at real timing | passes; 5 of 5 bugs |
+| I2C proof | passes; 52 of 54 bugs, 2 expected survivors; simulation 26 runs clean |
+| CAN proof | passes; 43 of 45 bugs, 2 expected survivors; simulation 76 runs clean |
+| CAN arbitration proof | passes; 23 of 23 bugs; simulation 75 runs clean, two senders 84 runs clean |
+| USB proof | passes; 50 of 51 bugs, 1 expected survivor; simulation 57 runs clean |
+| Chip proof | passes; 53 of 55 bugs, 2 expected survivors; simulation 16 runs clean |
+| Hart `pc_sel` proof | passes; 3 of 3 bugs; the second-lane rule fails, as expected |
+| SWD proof | passes; 32 of 32 bugs; simulation 36 runs clean |
+| Prescaler proof | passes, and its cover task; 9 of 9 bugs |
+| Random programs | 4,000 (seed 1), each run twice, all match the model |
+| Hart coverage | 486 lines; the same 4 missed by both, all unreachable |
+| Automatic hart bugs | 458 of 497 caught; 39 left, as in "Random programs against the Verilog" |

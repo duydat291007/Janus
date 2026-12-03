@@ -391,7 +391,11 @@ module onewire_ind (input clk);
             // The monitor against the controller.
             assert (m_prev == s1_c[0]);
             case (at_c)
+`ifdef DIV
+                PC_DIV, PC_NOARB: begin assert (m_ph == 2'd0 && m_t == 10'd1023); end
+`else
                 PC_NOARB: begin assert (m_ph == 2'd0 && m_t == 10'd1023); end
+`endif
                 PC_CLAIM, PC_PULSE: begin
                     if (first_run) assert (m_ph == 2'd0);
                     if (!(at_c == PC_PULSE && c_mid)) begin
@@ -474,8 +478,17 @@ module onewire_ind (input clk);
             assert (partial_c == 0 && partial_t == 0);
             assert (cfg_c == {16'd0, HOLD_RESET, HOLD_SUSPECT, ow_config(3'd3, start),
                               ow_config(3'd2, start), 32'd0} && cfg_t == cfg_c);
+`ifdef DIV
+            // The prescaler setting is written by the first word and read by
+            // nothing: these harts have no prescaler.
+            assert (cset_c == {3'd0, at_c <= PC_NOARB ? 2'd3 : 2'd2, 6'd0,
+                               at_c == PC_DIV ? 8'd0 : DIV, 29'd0});
+            assert (cset_t == {3'd0, at_t <= PC_NOARB ? 2'd3 : 2'd2, 6'd0,
+                               at_t == PC_DIV ? 8'd0 : DIV, 29'd0});
+`else
             assert (cset_c == {3'd0, at_c == PC_NOARB ? 2'd3 : 2'd2, 43'd0});
             assert (cset_t == {3'd0, at_t == PC_NOARB ? 2'd3 : 2'd2, 43'd0});
+`endif
             assert (code_c == 0 && code_t == 0);
             assert (now_c == now_t && pin_c == pin_t && s1_c == s1_t && held_c == held_t);
             assert (held_c[31:16] == held_c[15:0]);
@@ -492,7 +505,11 @@ module onewire_ind (input clk);
             assert (at_c < PROG_LEN && at_c != PC_HANG && at_c != PC_SUSPECT_JUMP);
             assert (at_t < PROG_LEN && at_t != PC_HANG && at_t != PC_SUSPECT_JUMP);
             case (at_c)
+`ifdef DIV
+                PC_DIV:         begin assert (c_boot || c_exec); end
+`else
                 PC_NOARB:       begin assert (c_boot || c_exec); end
+`endif
                 PC_CLAIM:       begin assert (c_exec || c_claim); end
                 PC_PULSE:       begin assert (c_exec || c_edge || c_mid); end
                 PC_SUSPECT:     begin assert (c_exec || c_mid); end
@@ -503,7 +520,11 @@ module onewire_ind (input clk);
                 default:        begin assert (c_exec); end
             endcase
             assert (t_boot || t_exec || t_claim || t_sync || t_edge || t_mid);
+`ifdef DIV
+            if (t_boot) assert (at_t == PC_DIV);
+`else
             if (t_boot) assert (at_t == PC_NOARB);
+`endif
             if (t_claim) assert (at_t == PC_CLAIM);
             if (t_sync) assert (at_t == PC_RELEASE || at_t == PC_W_START || at_t == PC_R_START);
 
@@ -534,7 +555,11 @@ module onewire_ind (input clk);
 
             // The line, the hold counters, and the controller's bit edge.
             case (at_c)
+`ifdef DIV
+                PC_DIV, PC_NOARB, PC_CLAIM: begin assert (f_high(line) && armed_c[0]); end
+`else
                 PC_NOARB, PC_CLAIM: begin assert (f_high(line) && armed_c[0]); end
+`endif
                 PC_PULSE: begin
                     assert (armed_c[0]);
                     if (c_mid) begin assert (since_c <= HS && f_fall(line, since_c)); end

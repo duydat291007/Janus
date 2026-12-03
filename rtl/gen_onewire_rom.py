@@ -5,7 +5,8 @@ words and the trap registers from the assembler and checks that the program
 still has the shape the proof was written for, so a change to
 protocols.onewire() cannot leave the proof passing on an old copy.
 
-Run from the project root: python3 rtl/gen_onewire_rom.py <output-file>
+Run from the project root: python3 rtl/gen_onewire_rom.py <output-file> [div]
+(div: the program as protocols.onewire(div) makes it, with a prescaler setting.)
 """
 import os
 import sys
@@ -31,14 +32,21 @@ SIZE = 64      # words of program memory
 JUMPS = (5, 6)  # opcodes whose low bits are a target address: branch and choice
 
 
-def main(path):
-    prog = protocols.onewire()
+def main(path, div=0):
+    # With a prescaler setting, the program has one more word in front:
+    # `mode div`, then the same program one word higher.
+    names, shape = (["DIV"] + NAMES, ["mode"] + SHAPE) if div else (NAMES, SHAPE)
+    prog = protocols.onewire(div)
     count = len(prog.code)
-    assert [ins.op for ins in prog.code] == SHAPE, "the 1-Wire program changed shape"
+    assert [ins.op for ins in prog.code] == shape, "the 1-Wire program changed shape"
     assert prog.pins == {"DQ": OPEN_DRAIN} and not prog.traps and len(prog.holds) == 2
     assert (encode.ROLE["C"], encode.ROLE["T"]) == (0, 1)
     words = encode.assemble(prog)
     config = encode.config_words(prog)
+    if div:
+        base = protocols.onewire()
+        assert words[1:] == encode.assemble(base, 1), "not the program one word higher"
+        assert config == encode.config_words(base, 1), "traps not moved one word higher"
     assert config[:2] == [0, 0]
     moved = [w >> 28 in JUMPS for w in words]
     # Only the load address varies: it moves every jump target and both traps'.
@@ -53,21 +61,23 @@ def main(path):
              f"localparam [15:0] HOLD_SUSPECT = 16'd{config[4]};",
              f"localparam [15:0] HOLD_RESET = 16'd{config[5]};"]
     # The step lengths, so the proof follows any change to the timings.
-    d = {name: words[NAMES.index(at)] & 0x7FF for name, at in DWELLS.items()}
-    assert d["START"] == words[NAMES.index("R_START")] & 0x7FF, "both slots start alike"
+    d = {name: words[names.index(at)] & 0x7FF for name, at in DWELLS.items()}
+    assert d["START"] == words[names.index("R_START")] & 0x7FF, "both slots start alike"
     hold_s, hold_r = config[4], config[5]
     # What the proof's formulas take for granted about the timings.
     assert d["START"] + d["RBIT"] // 2 == 15, "the controller reads a bit 15 ticks into its slot"
     assert 15 - d["START"] <= d["WBIT"] // 2 - 1, "the target reads a written bit inside it"
     assert d["WREST"] == 10, "the step from the last write slot to the first read slot assumes it"
-    assert (words[NAMES.index("PULSE")] & 0x7FF) // 2 > hold_s, "the suspect trap ends the pulse step"
+    assert (words[names.index("PULSE")] & 0x7FF) // 2 > hold_s, "the suspect trap ends the pulse step"
     assert hold_s + d["SUSP"] >= hold_r, "the reset trap fires before the line is let go"
     assert d["START"] + d["RBIT"] + d["RREST"] // 2 + 1 < hold_s, "a stray read slot ends first"
     assert d["RREST"] - d["RREST"] // 2 - 6 > d["WREST"] - d["WREST"] // 2 - 2
     assert hold_r + d["RESET"] + 2 + d["RELEASE"] < 1023 and d["PRES"] + d["WAIT"] + 2 < 1023
     assert d["RELEASE"] < 127
     lines += [f"localparam [11:0] D_{name} = 12'd{v};" for name, v in d.items()]
-    lines += [f"localparam [5:0] PC_{name} = 6'd{i};" for i, name in enumerate(NAMES)]
+    lines += [f"localparam [5:0] PC_{name} = 6'd{i};" for i, name in enumerate(names)]
+    if div:
+        lines.append(f"localparam [7:0] DIV = 8'd{div};")
     lines += ["// The word `at` places after the address `start` the program is loaded at.",
               "function automatic [31:0] ow_word(input [5:0] at, input [5:0] start,",
               "                                input [31:0] unwritten);",
@@ -89,4 +99,4 @@ def main(path):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1])
+    main(sys.argv[1], int(sys.argv[2]) if len(sys.argv) > 2 else 0)

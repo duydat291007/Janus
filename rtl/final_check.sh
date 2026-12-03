@@ -17,6 +17,7 @@ bash mutate_usb.sh > "$OUT/f_usb.txt" 2>&1
 bash mutate_chip_ind.sh > "$OUT/f_chip_ind.txt" 2>&1
 bash mutate_swd.sh > "$OUT/f_swd.txt" 2>&1
 bash mutate_prescale.sh > "$OUT/f_prescale.txt" 2>&1
+bash mutate_onewire_div.sh > "$OUT/f_onewire_div.txt" 2>&1
 echo "--- chip bugs"; echo "caught $(grep -c CAUGHT "$OUT/f_chip.txt")"; grep -vE "^CAUGHT" "$OUT/f_chip.txt" | cut -c1-80
 echo "--- hart bugs"; head -1 "$OUT/f_rtl.txt"; echo "caught $(grep -c CAUGHT "$OUT/f_rtl.txt")"; grep -vE "^CAUGHT|^baseline" "$OUT/f_rtl.txt" | cut -c1-80
 echo "--- proof bugs"; echo "broke $(grep -c BROKE "$OUT/f_proof.txt")"; grep -vE "^BROKE" "$OUT/f_proof.txt" | cut -c1-80
@@ -30,6 +31,8 @@ echo "--- SPI harness simulation"; bash sim_spi.sh 2>&1 | tail -3
 echo "--- 1-Wire proof bugs"; echo "broke $(grep -c BROKE "$OUT/f_onewire.txt")"; grep -vE "^BROKE" "$OUT/f_onewire.txt" | cut -c1-80
 echo "--- 1-Wire proof"; timeout 900 bash prove_onewire.sh 2>&1 | grep -E "DONE" | sed 's/.*\] *//' | cut -c1-40
 echo "--- 1-Wire harness simulation"; bash sim_onewire.sh 2>&1 | tail -3
+echo "--- 1-Wire at real timing, proof bugs"; echo "broke $(grep -c BROKE "$OUT/f_onewire_div.txt")"; grep -vE "^BROKE" "$OUT/f_onewire_div.txt" | cut -c1-80
+echo "--- 1-Wire at real timing, proof"; timeout 900 bash prove_onewire_div.sh 2>&1 | grep -E "DONE" | sed 's/.*\] *//' | cut -c1-40
 echo "--- I2C proof bugs"; echo "broke $(grep -c BROKE "$OUT/f_i2c.txt")"; grep -vE "^BROKE" "$OUT/f_i2c.txt" | cut -c1-80
 echo "--- I2C proof"; timeout 3600 bash prove_i2c.sh 2>&1 | grep -E "DONE" | sed 's/.*\] *//' | cut -c1-40
 echo "--- I2C harness simulation"; bash sim_i2c.sh 2>&1 | tail -3

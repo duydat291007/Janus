@@ -77,7 +77,8 @@ Everything below was checked in simulation or by formal proof.
   4,096 bits after a fault.
 - All seven protocol programs are proven whole, each in all three roles at once:
   a sender or controller, a receiver or target, and a witness. Each proof
-  runs the program word for word on three real harts.
+  runs the program word for word on three real harts. 1-Wire is also proven
+  at its real 1 us timing, with the prescaler set by the program itself.
 - UART was the first proven whole. An
   unbounded proof runs the program word for word on three real harts, a
   sender, a receiver and a witness, for any bit time from 8 ticks, any bytes
@@ -227,6 +228,7 @@ bash prove_ind.sh d4
 bash prove_uart.sh
 bash prove_spi.sh
 bash prove_onewire.sh
+bash prove_onewire_div.sh   # 1-Wire at real timing: `mode div=24` in front
 bash prove_i2c.sh
 bash prove_can.sh
 bash prove_can_arb.sh
