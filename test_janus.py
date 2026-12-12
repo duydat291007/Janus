@@ -3,7 +3,7 @@ import sys
 import traceback
 
 import reference as ref
-from janus import RESTART, STOP, WITNESS, Bus, Hart
+from janus import ALL, OPEN_DRAIN, PUSH_PULL, RESTART, STOP, WITNESS, Bus, Hart, Prog
 from protocols import A, B, C, T, i2c, spi, uart
 
 BIT, SPI_HALF, I2C_HALF = 50, 10, 20
@@ -373,6 +373,53 @@ def test_i2c_arbitration_loser_backs_off():
     bus.run(I2C_HALF * 100)
     assert loser.arb_lost and not winner.arb_lost
     assert list(t.rx_q) == [0x20, 0x5A], t.rx_q
+
+
+# --- Queue --------------------------------------------------------------
+
+class PullLow:
+    """Another party: holds one open-drain pin low for ticks [start, end)."""
+
+    def __init__(self, pin, start, end):
+        self.pin, self.start, self.end, self.now, self.out = pin, start, end, 0, {}
+
+    def tick(self):
+        self.now += 1
+        self.out[self.pin] = 0 if self.start <= self.now < self.end else None
+
+
+@case()
+def test_a_byte_queued_after_losing_mid_byte_is_sent():
+    """A hart sending a kept byte loses arbitration in the middle of it. The
+    lane belongs to every role, so it sends the rest of the byte under its new
+    role. The host queues a byte before that byte ends: it must go out next,
+    whole, and leave the queue only when its own last bit is out."""
+    half = 4
+    prog = Prog("keep_lost", {"CLK": PUSH_PULL, "D": OPEN_DRAIN})
+    prog.mode(clk="CLK", clk_owner=ALL, lose_to=B)
+    prog.load(ALL, keep=True)
+    prog.clocked("D", ALL, 8, half, stream=True, keep=True)
+    prog.label("done")
+    prog.jump("done")
+    bus = Bus(prog.pins, pull=0)       # the clock idles low before the hart drives it
+    h = Hart(prog, A, bus, tx=[0xFF])
+    bus.add(h, PullLow("D", 25, 31))   # over the third bit's sample
+    while not h.arb_lost:
+        bus.tick()
+    assert h.role == B and not h.tx_q and h.keep == 0
+    bus.run(12)                        # past the pull, still inside the byte
+    assert h.partial, "the byte ended before the host queued"
+    h.tx_q.append(0x96)
+    while h.partial:
+        bus.tick()
+    assert list(h.tx_q) == [0x96], "the byte left the queue before it was sent"
+    bus.run(half * 40)
+    sampled = [t["D"] for prev, t in zip(bus.trace, bus.trace[1:])
+               if prev["CLK"] == 0 and t["CLK"] == 1]
+    # The hart lets go of the clock as it loses, so the lost bit's edge never
+    # reaches the wire: 7 edges for the first byte, then 8 for the new one.
+    assert sampled == [1] * 7 + [0x96 >> i & 1 for i in range(8)], sampled
+    assert not h.tx_q and h.violations == 0
 
 
 if __name__ == "__main__":

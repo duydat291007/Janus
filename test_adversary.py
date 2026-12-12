@@ -16,8 +16,8 @@ import test_usb as tu
 from janus import Bus, Hart, WITNESS
 
 TESTS = []
-RECOVERY = True   # the RTL replay records the faulty run only ...
-STEP = 1          # ... and every few positions, to stay short
+RECOVERY = True   # Janus Live's export records the faulty run only ...
+STEP = 1          # ... and both replays every few positions, to stay short
 BIT = tu.BIT
 
 

@@ -188,7 +188,17 @@ def run(rng, name):
         try:
             # One run in a hundred is long enough for a hold trap's count to
             # reach its top, 65535 ticks.
-            bus.run(LONG if rng.random() < 0.01 else rng.choice([TICKS // 3, TICKS]))
+            ticks = LONG if rng.random() < 0.01 else rng.choice([TICKS // 3, TICKS])
+            # The host adds to the queue during the run, after the hart may
+            # have emptied or cleared it. This has its own stream, so the
+            # program, queue and wires are the ones drawn without it.
+            more = random.Random(f"{name}/refill")
+            done = 0
+            for at in sorted(more.randrange(1, ticks) for _ in range(more.choice([0, 0, 1, 2, 4]))):
+                bus.run(at - done)
+                done = at
+                hart.tx_q.extend(queue(more) or [more.randrange(256)])
+            bus.run(ticks - done)
         except TypeError as e:
             # The program loaded a STOP or RESTART entry as data, which the
             # model leaves undefined (programs take them with `choice`).

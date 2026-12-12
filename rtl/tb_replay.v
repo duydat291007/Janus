@@ -10,7 +10,7 @@ module tb_replay;
     wire        tx_pop, tx_clear, rx_push, seen_push, seen_push2, arb_lost;
     reg  [31:0] prog [0:63];
     reg  [15:0] meta [0:18];
-    reg  [9:0]  txm  [0:255];
+    reg  [43:0] txm  [0:4095];   // the tick an entry arrives on, then the entry
     reg  [47:0] vec  [0:MAX_TICKS-1];
     reg  [47:0] v;
     integer     rptr = 0, i, ntx, nticks, pass, passes;
@@ -27,9 +27,11 @@ module tb_replay;
     reg  [8*256-1:0] base, path;
     wire [7:0]  pinmask = meta[2][15:8];
 
-    // Data can arrive late: meta[12] is the tick the queue first has data.
-    wire        tx_valid = rptr < ntx && !rst && i >= {meta[13], meta[12]};
-    wire [9:0]  head = txm[rptr];
+    // The host can add entries at any time: an entry is in the queue from the
+    // tick it arrives on.
+    wire [43:0] entry = txm[rptr];
+    wire        tx_valid = rptr < ntx && !rst && i >= entry[43:12];
+    wire [9:0]  head = entry[9:0];
 
     janus_hart dut (
         .clk(clk), .por(por), .rst(rst), .wire_in(wire_in), .oe(oe), .ov(ov),
@@ -83,7 +85,8 @@ module tb_replay;
                     if (rx_push) rx_h = rx_h * 31 + push_data;
                     if (seen_push) seen_h = seen_h * 31 + push_data;
                     if (seen_push2) seen_h = seen_h * 31 + push_data2;
-                    if (tx_clear) rptr = ntx;
+                    // A clear empties the queue: what arrives later stays.
+                    if (tx_clear) while (rptr < ntx && txm[rptr][43:12] <= i) rptr = rptr + 1;
                     else if (tx_pop) rptr = rptr + 1;
                 end
                 total = total + clocks;

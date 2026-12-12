@@ -2557,8 +2557,8 @@ Limits: the Janus target answers any well-formed request from its queue, as
 a script of responses; it does not check a request's parity or count a line
 reset, which a real target does. The host must not send other bytes that
 look like a request, which rules out the dormant-state wake-up sequence of
-newer debug ports. The park bit is not checked. It has not yet debugged a
-real chip: that is next, on the FPGA.
+newer debug ports. The park bit is not checked. It has not debugged a real
+chip.
 
 ## The prescaler only slows a hart down
 
@@ -2832,8 +2832,9 @@ The check also found three faults of its own, now fixed:
   wires.
 - **The other side is one random party.** It is not a second hart, so
   timing between two programs is left to the protocol proofs.
-- **The queues are fixed.** Queue entries are fixed before the run, so the
-  host never adds to the transmit queue mid-run.
+- **The queues were fixed.** Queue entries were fixed before the run, so the
+  host never added to the transmit queue mid-run. "The host adds to the
+  queue mid-run" below lifts this.
 
 ## The full check again, on ba26c2c
 
@@ -2865,3 +2866,52 @@ proof at real timing ran on its own, from the same files, right after.
 | Random programs | 4,000 (seed 1), each run twice, all match the model |
 | Hart coverage | 486 lines; the same 4 missed by both, all unreachable |
 | Automatic hart bugs | 458 of 497 caught; 39 left, as in "Random programs against the Verilog" |
+
+## The host adds to the queue mid-run
+
+The replay bench filled each hart's transmit queue once, before the run. On
+the chip the host can write to a queue at any time, also after the hart has
+emptied or cleared it. The bench now does the same:
+
+- `rtl/gen_vectors.py` records each entry the host adds with the tick it
+  arrives on. Between ticks the model's host only adds to a queue, so the
+  entries past those the last tick left are new.
+- `rtl/tb_replay.v` holds each entry back until its tick. A clear empties
+  only the entries that have arrived; those that arrive later stay.
+- `rtl/fuzz_vectors.py` adds 1, 2 or 4 batches at random ticks in 3 of every 5
+  random programs. The batches come from a random stream of their own,
+  so each program, its first queue and its wires are the ones drawn before.
+- The replay now takes every test. The two that fill a queue twice, which
+  ran only as chip scenarios, are in, and the adversary tests record the
+  second, clean frame they queue after the faulty one.
+- A new model test, `test_a_byte_queued_after_losing_mid_byte_is_sent`: a
+  hart sending a kept byte loses arbitration in the middle of it, finishes
+  the byte under its new role on a lane every role owns, and the host
+  queues a byte before that byte ends. The new byte must go out whole and
+  leave the queue only when its own last bit is out.
+
+### Results
+
+- **Test replay:** 793 of 793 harts, 11 more than before, and 793 of 793
+  replayed twice. 76 of them get an entry after tick 0. The JavaScript port
+  of Janus Live matches the model on all 793.
+- **Random programs:** 32,000 (seeds 1 to 8, 4,000 each), each replayed
+  twice, all match the model. 17,889 of them have entries arriving at two or
+  more ticks.
+- **Coverage:** unchanged, the same 4 unreachable lines.
+- **Bugs planted in the bench**, to see that the new queue is exercised:
+
+  | Bug | Test harts that catch it | Random programs (1,000) |
+  |---|---|---|
+  | a clear also drops entries that arrive later | 1 | 25 |
+  | an entry is visible before it arrives | 75 | 48 |
+  | an entry is visible a tick late | 75 | 1 |
+
+  The one test hart is the new test; the counts for the other two were
+  taken before it was added.
+- **Planted hart bugs:** of the same 497, the test vectors catch 430, 3
+  more than before, the random programs 458, and the two together 459. 38
+  are left: the 36 that cannot change what the hart does, and the 2 that
+  need an adversary fault to fire again. The new test catches the one that
+  was left from the queue: deleting line 292, so `keep_n` is not cleared
+  when the hart loses arbitration. No random program reached that case.

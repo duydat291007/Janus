@@ -26,7 +26,9 @@ class RecHart(Hart):
     def __init__(self, prog, role, bus, addr=None, tx=(), fault=None):
         super().__init__(prog, role, bus, addr, tx, fault)
         self.rec_fault = 0 if fault is None or fault > 0xFFF else 0x8000 | fault
-        self.start_tx, self.rows, self.tx_hold = list(tx), [], 0
+        # Every entry the host adds, with the tick it arrives on, and the queue
+        # as the last tick left it.
+        self.rows, self.pushed, self.q_seen = [], [], []
         self.rx_hash, self.seen_hash, self.rx_n, self.seen_n = 0, 0, 0, 0
         self.pin_list = list(prog.pins)
         self.rec_role, self.rec_addr = role, addr
@@ -35,11 +37,18 @@ class RecHart(Hart):
     def _bitmask(self, test):
         return sum(1 << i for i, p in enumerate(self.pin_list) if test(p))
 
+    def log_pushes(self):
+        """Between ticks the host only adds to the queue, so whatever is past
+        the entries the last tick left is new and arrives on the coming tick."""
+        q = list(self.tx_q)
+        assert q[:len(self.q_seen)] == self.q_seen, "the queue changed between ticks"
+        self.pushed += [(len(self.rows), item) for item in q[len(self.q_seen):]]
+
     def tick(self):
         wires = self._bitmask(lambda p: self.bus.wire[p]) | (0xFF << len(self.pin_list)) & 0xFF
-        if not self.start_tx and self.tx_q:  # data queued after the start
-            self.start_tx, self.tx_hold = list(self.tx_q), len(self.rows)
+        self.log_pushes()
         super().tick()
+        self.q_seen = list(self.tx_q)
         rx, seen = list(self.rx_q), list(self.seen)
         for byte in rx[self.rx_n:]:
             self.rx_hash = (self.rx_hash * 31 + byte) & 0xFFFF
@@ -64,16 +73,20 @@ def write_hart(hart, base):
     prog = hart.prog
     with open(base + ".prog", "w") as f:
         f.writelines(f"{w:08x}\n" for w in encode.assemble(prog))
+    hart.log_pushes()   # entries added after the last tick never arrive
+    assert len(hart.pushed) <= 4096, "more entries than the replay holds"
     with open(base + ".tx", "w") as f:
-        f.writelines(f"{tx_entry(i):03x}\n" for i in hart.start_tx or [0])
+        # Each entry with the tick it arrives on in front.
+        f.writelines(f"{t:08x}{tx_entry(i):03x}\n" for t, i in hart.pushed or [(0, 0)])
     with open(base + ".vec", "w") as f:
         f.write("\n".join(hart.rows) + "\n")
     od = sum(1 << i for i, p in enumerate(hart.pin_list) if prog.pins[p])
     used = (1 << len(hart.pin_list)) - 1
     ticks = len(hart.rows)
+    first = hart.pushed[0][0] if hart.pushed else 0
     meta = [encode.ROLE[hart.rec_role], hart.rec_addr or 0, used << 8 | od, ticks & 0xFFFF,
-            len(hart.start_tx), *encode.config_words(prog), hart.seen_hash,
-            hart.tx_hold & 0xFFFF, hart.tx_hold >> 16, ticks >> 16,
+            len(hart.pushed), *encode.config_words(prog), hart.seen_hash,
+            first & 0xFFFF, first >> 16, ticks >> 16,   # the first entry's tick
             hart.cfg["div"],   # the prescaler the program leaves set
             hart.rec_fault,    # the adversary's fault register
             int(hart.arb_lost),   # at the end: lost arbitration at some point
@@ -88,15 +101,9 @@ def main():
     for module in (test_janus, test_onewire, test_can, test_usb, test_adversary, test_swd):
         module.Hart = RecHart
     test_usb.TRIALS, test_usb.RANDOM_PAYLOADS = 30, 5   # keeps the replay short
-    test_adversary.RECOVERY = False   # the testbench queues data once
     test_adversary.STEP = 6
-    # Two cases fill a queue twice, which the replay cannot do. The chip
-    # scenarios spi_two_transfers and onewire_two_transactions run them on the
-    # Verilog instead.
-    cases = [(n, f, a) for n, f, a in test_janus.TESTS
-             if f is not test_janus.test_spi_target_keeps_the_byte_a_transfer_did_not_take]
-    cases += [(f.__name__, f, ()) for f in test_onewire.TESTS
-              if f is not test_onewire.a_second_transaction_keeps_the_targets_queue]
+    cases = list(test_janus.TESTS)
+    cases += [(f.__name__, f, ()) for f in test_onewire.TESTS]
     cases += [(f.__name__, f, ()) for f in test_can.TESTS]
     cases += [(f.__name__, f, ()) for f in test_usb.TESTS]
     cases += [(f.__name__, f, ()) for f in test_adversary.TESTS]

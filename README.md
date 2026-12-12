@@ -55,7 +55,7 @@ Janus Live, `demo/live/index.html`, runs the model in a browser: pick any of
 the seven protocols, change what each hart sends, plant a fault, edit the
 program, and watch the wires and every hart's instruction tick by tick. It is
 a JavaScript port of `janus.py`, checked against it on every hart the tests
-record: 792 harts, 5.2 million ticks, all identical
+record: 793 harts, 5.2 million ticks, all identical
 (`demo/live/check_replay.js`).
 
 The same Verilog runs on a Digilent Basys 3 FPGA, built with open-source
@@ -72,9 +72,10 @@ Everything below was checked in simulation or by formal proof.
   programs against random wires. Each hart is also replayed again after a
   restart. The random programs reach every line of the hart the tests reach,
   and every line that can be reached. Of 497 simple bugs planted in the hart,
-  they catch 458. Of the 39 left, 36 cannot change what the hart does. The
-  other 3 need more than the bench can make: a byte queued after a clear, or
-  4,096 bits after a fault.
+  the tests and random programs together catch 459. Of the 38 left, 36
+  cannot change what the hart does, and the other 2 need 4,096 bits after a
+  fault. The host adds to the queue mid-run in the replay too, as it can on
+  the chip.
 - All seven protocol programs are proven whole, each in all three roles at once:
   a sender or controller, a receiver or target, and a witness. Each proof
   runs the program word for word on three real harts. 1-Wire is also proven
