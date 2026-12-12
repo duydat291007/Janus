@@ -1073,3 +1073,206 @@ def decode_swd(trace):
             i += 1
         out.append(t)
     return out
+
+
+# LIN (LIN 2.2A, ISO 17987): a header from the master, a break, the sync
+# byte 0x55 and a protected identifier, then a response from one node, data
+# and a checksum. Every byte is 8N1, least significant bit first, on one
+# open-drain line with a pull-up.
+
+LIN_SYNC = 0x55
+LIN_BREAK_DETECT = 11  # bit times low after which a slave sees a break
+
+
+def lin_pid(frame_id):
+    """The protected identifier: the 6-bit identifier and its two parity bits."""
+    b = [frame_id >> i & 1 for i in range(6)]
+    p0 = b[0] ^ b[1] ^ b[2] ^ b[4]
+    p1 = 1 ^ b[1] ^ b[3] ^ b[4] ^ b[5]
+    return frame_id & 0x3F | p0 << 6 | p1 << 7
+
+
+def lin_checksum(data, pid=None):
+    """Inverted 8-bit sum with carry: over the data (classic), or over the
+    protected identifier and the data (enhanced) when pid is given."""
+    total = 0 if pid is None else pid
+    for byte in data:
+        total += byte
+        if total > 0xFF:
+            total -= 0xFF
+    return ~total & 0xFF
+
+
+class _LinNode(Agent):
+    """Drives LIN with its own clock: bit is its bit time in ticks, which may
+    be fractional, for clock-error tests. Reads the wire with no delay."""
+
+    def __init__(self, bus, bit):
+        super().__init__(bus)
+        self.bit, self.total, self.done = bit, 0.0, 0
+
+    def _hold(self, level, bits=1):
+        self.out["LIN"] = 0 if level == 0 else None
+        self.total += self.bit * bits
+        ticks = round(self.total) - self.done
+        self.done += ticks
+        return _wait(ticks)
+
+    def _send(self, byte):
+        yield from self._hold(0)
+        for i in range(8):
+            yield from self._hold(byte >> i & 1)
+        yield from self._hold(1)
+
+    def _idle(self, bits):
+        yield from self._hold(1, bits)
+
+    def _read(self, timeout_bits):
+        """Wait for a start bit, then read a byte at mid-bit. Returns
+        (byte, stop_ok), or None if the line stays high for timeout_bits."""
+        waited = 0
+        while self.bus.wire["LIN"] == 1:
+            if waited >= timeout_bits * self.bit:
+                return None
+            waited += 1
+            yield
+        value = 0
+        for n in range(10):
+            yield from _wait(round((n + 0.5) * self.bit) - round((n - 0.5) * self.bit)
+                             if n else round(0.5 * self.bit))
+            if 1 <= n <= 8:
+                value |= self.bus.wire["LIN"] << (n - 1)
+        # Back at mid stop bit: a receiver looks for the next start bit
+        # from here, so a sender with a slower clock does not fall behind.
+        return value, self.bus.wire["LIN"] == 1
+
+    def _sync_clock(self):
+        self.total, self.done = 0.0, 0
+
+
+class LinMaster(_LinNode):
+    """Sends a header for each frame and reads the response. frames: a list
+    of (pid, data), where data is what the master publishes itself, its
+    checksum last, or None if a slave answers; or ("cut", pid, ticks): a
+    header, then a new break after ticks, inside the response. idle_bits:
+    the line is left high this long after each frame."""
+
+    def __init__(self, bus, frames, bit, idle_bits=20, break_bits=13):
+        super().__init__(bus, bit)
+        self.got = []   # per frame: (byte, stop bit was 1) for each byte read back
+        self.gen = self._go(frames, idle_bits, break_bits)
+
+    def _header(self, pid, break_bits):
+        self._sync_clock()
+        yield from self._hold(0, break_bits)
+        yield from self._hold(1)          # delimiter
+        yield from self._send(LIN_SYNC)
+        yield from self._send(pid)
+
+    def _go(self, frames, idle_bits, break_bits):
+        yield from self._idle(4)
+        for frame in frames:
+            if frame[0] == "cut":
+                _, pid, ticks = frame
+                yield from self._header(pid, break_bits)
+                self.out["LIN"] = None
+                yield from _wait(ticks)
+                continue                   # the next header's break cuts the response
+            pid, data = frame
+            yield from self._header(pid, break_bits)
+            got = []
+            if data is not None:
+                for byte in data:
+                    yield from self._send(byte)
+            else:
+                self.out["LIN"] = None
+                while True:
+                    r = yield from self._read(14)
+                    if r is None:
+                        break
+                    got.append(r)
+            self.got.append(got)
+            yield from self._idle(idle_bits)
+        self.out["LIN"] = None
+
+
+class LinSlave(_LinNode):
+    """Publishes the data for its own identifiers and subscribes to others,
+    as a cluster's description file tells it. publish: {pid: bytes}, the
+    data with its checksum last. subscribe: {pid: n}, the number of bytes
+    to read, checksum included. gap_bits: the gap before the response and
+    between its bytes. Records every header (pid) and every response it
+    reads, as (pid, [(byte, stop bit was 1)])."""
+
+    def __init__(self, bus, bit, publish=None, subscribe=None, gap_bits=0.0):
+        super().__init__(bus, bit)
+        self.publish, self.gap = dict(publish or {}), gap_bits
+        self.subscribe = dict(subscribe or {})
+        self.headers, self.got = [], []
+        self.low, self.gen = 0, None
+
+    def tick(self):
+        # A break restarts the node wherever it is, as the standard asks.
+        self.low = self.low + 1 if self.bus.wire["LIN"] == 0 else 0
+        if self.low == round(LIN_BREAK_DETECT * self.bit):
+            self.out["LIN"] = None
+            self.gen = self._after_break()
+        super().tick()
+
+    def _after_break(self):
+        while self.bus.wire["LIN"] == 0:   # the rest of the break
+            yield
+        self._sync_clock()
+        sync = yield from self._read(4)
+        if sync is None or sync[0] != LIN_SYNC:
+            return
+        r = yield from self._read(4)
+        if r is None:
+            return
+        pid = r[0]
+        self.headers.append(pid)
+        if pid in self.publish:
+            yield from _wait(round(0.5 * self.bit))   # the rest of the stop bit
+            self._sync_clock()
+            for byte in self.publish[pid]:
+                if self.gap:
+                    yield from self._idle(self.gap)
+                yield from self._send(byte)
+            self.out["LIN"] = None
+        elif pid in self.subscribe:
+            got = []
+            self.got.append((pid, got))
+            for _ in range(self.subscribe[pid]):
+                r = yield from self._read(14)
+                if r is None:
+                    break
+                got.append(r)
+
+
+def decode_lin(trace, bit):
+    """Frames from the wire alone. A low run of 11 bit times or more is a
+    break; the bytes after it, up to the next break, are the sync byte, the
+    protected identifier and the response."""
+    line = [t["LIN"] for t in trace]
+    runs, start = [], 0
+    for i in range(1, len(line) + 1):
+        if i == len(line) or line[i] != line[start]:
+            runs.append((start, i - start, line[start]))
+            start = i
+    breaks = [(s, n) for s, n, v in runs if v == 0 and n >= LIN_BREAK_DETECT * bit]
+    frames = []
+    for k, (s, n) in enumerate(breaks):
+        end = breaks[k + 1][0] if k + 1 < len(breaks) else len(line)
+        body = trace[s + n:end]
+        delim = next((m for t, m, v in runs if t == s + n), 0)
+        data, errors = decode_uart([{"TX": t["LIN"]} for t in body], bit)
+        f = dict(break_bits=n / bit, delim_bits=delim / bit, framing_errors=errors,
+                 bytes=data)
+        if len(data) >= 2:
+            f.update(sync=data[0], pid=data[1],
+                     parity_ok=data[1] == lin_pid(data[1]), response=data[2:])
+            if len(data) >= 3:
+                f.update(classic_ok=data[-1] == lin_checksum(data[2:-1]),
+                         enhanced_ok=data[-1] == lin_checksum(data[2:-1], data[1]))
+        frames.append(f)
+    return frames

@@ -1,4 +1,4 @@
-"""Six protocols, each written once as a whole-protocol program."""
+"""Eight protocols, each written once as a whole-protocol program."""
 from janus import (ALL, INIT1, ONES, OPEN_DRAIN, PUSH_PULL, RESTART, STOP, Prog,
                    crc_send_mask)
 
@@ -401,4 +401,79 @@ def usb(bit):
     p.label("lost")  # no handshake came: every hart counts a violation
     p.mode(width=16 | INIT1)  # a restarted CRC is never the residual ...
     p.branch("crc_bad", "end")  # ... so this always counts and jumps
+    return p
+
+
+def lin(bit, div=0):
+    """LIN frames: the master (C) sends a header, and the slave (T) whose
+    identifier it is sends the response.
+
+    The master's queue holds one protected identifier per frame, parity bits
+    included, which the host computes. A header is a break, a delimiter, the
+    sync byte 0x55 and that identifier. A slave stores the identifier and
+    answers only if it equals its address register; any other slave becomes
+    a witness for the frame and logs the response as a subscriber. The
+    answering slave's queue holds the response, data then the checksum the
+    host computes, ended by a STOP entry (or by an empty queue). The master
+    stores each response byte. Every byte is 8N1, least significant bit
+    first, on an open-drain line.
+
+    Two hold traps frame everything. 11 bit times low is a break, which
+    takes every node to the rest of the header from wherever it is, as the
+    standard asks; no byte is low that long. 14 bit times high ends the
+    frame: a node that was still waiting for its header or its first
+    response byte counts a violation, so a header nobody answers is
+    flagged. So the next header must come at least 14 bit times after the
+    last byte, and a gap inside a frame must be shorter.
+
+    bit is the bit time in ticks, at most 127, so the break fits one timed
+    bit. div sets the prescaler: at 25 MHz, bit=25 with div=51 is 19.2
+    kbit/s, and bit=31 with div=83 is 9.6 kbit/s."""
+    p = Prog("lin", {"LIN": OPEN_DRAIN})
+    if div:
+        p.mode(div=div)
+    # No arbitration: a master's break may pull the line under a sending
+    # slave, and the slave must not lose its role or its queue to it.
+    p.mode(lose_to=None)
+    p.hold_trap("LIN", 0, 11 * bit, "break")
+    p.hold_trap("LIN", 1, 14 * bit, "quiet")
+    p.step("LIN", C, 1, bit, free=True)  # every node samples the idle line once
+
+    p.label("idle")
+    p.claim(C, "LIN")
+    p.step("LIN", C, 0, 16 * bit, sync=True)  # the break trap takes everyone onward
+    p.label("hang")
+    p.jump("hang")
+
+    p.label("break")
+    p.step("LIN", C, 0, 2 * bit, free=True)  # 13 bit times low in all
+    p.step("LIN", C, 1, bit, free=True)  # delimiter; a longer break is allowed
+    p.counter(5)
+    p.label("sync")  # 0x55: start, 1, 0, 1, 0, 1, 0, 1, 0, stop
+    p.step("LIN", C, 0, bit, sync=True)
+    p.step("LIN", C, 1, bit)
+    p.loop("sync")
+    p.counter(1)  # from here until the first response byte, a quiet line is an error
+    p.load(C)
+    p.step("LIN", C, 0, bit, sync=True)
+    p.bits("LIN", C, 8, dwell=bit)
+    p.store(T)
+    p.step("LIN", C, 1, bit)
+    p.match(T)  # a slave the identifier is not for becomes a witness
+
+    p.label("byte")
+    p.choice(T, [None, STOP], "idle")  # the response is over for the slave
+    p.load(T)
+    p.step("LIN", T, 0, bit, sync=True)
+    p.bits("LIN", T, 8, dwell=bit)
+    p.store(C)
+    p.step("LIN", T, 1, bit)
+    p.counter(0)
+    p.jump("byte")
+
+    p.label("quiet")  # the line has been high 14 bit times
+    p.branch("count0", "idle")
+    p.counter(0)
+    p.mode(width=1 | INIT1)  # a restarted CRC is never the residual ...
+    p.branch("crc_bad", "idle")  # ... so this always counts and jumps
     return p

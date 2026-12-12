@@ -19,7 +19,7 @@ peripheral, or a witness that checks the traffic without driving anything.
 | `host/` | Host driver for a PC or a MicroPython board, with an example |
 | `fpga/` | The chip on a Digilent Basys 3: top level, USB-UART bridge, build and bring-up |
 | `demo/` | Janus Live (`demo/live/index.html`): the model in a browser, all seven protocols; and an older page that replays one recorded UART exchange |
-| `janus.py`, `protocols.py`, `encode.py` | The model, the seven protocol programs, and the assembler |
+| `janus.py`, `protocols.py`, `encode.py` | The model, the eight protocol programs, and the assembler |
 | `test_*.py`, `reference.py` | Model tests against independent reference devices |
 | `check_sync.py` | Static checker for the `sync` rule |
 | `rtl/` | Working copy of the chip, plus replay, proof and planted-bug tools |
@@ -76,7 +76,7 @@ Everything below was checked in simulation or by formal proof.
   cannot change what the hart does, and the other 2 need 4,096 bits after a
   fault. The host adds to the queue mid-run in the replay too, as it can on
   the chip.
-- All seven protocol programs are proven whole, each in all three roles at once:
+- The first seven protocol programs are proven whole, each in all three roles at once:
   a sender or controller, a receiver or target, and a witness. Each proof
   runs the program word for word on three real harts. 1-Wire is also proven
   at its real 1 us timing, with the prescaler set by the program itself.
@@ -179,6 +179,16 @@ Everything below was checked in simulation or by formal proof.
   instructions and 3 role-dependent ones. It has no address
   filter, no IN transfers and no enumeration, and it has run in simulation only.
   The record is in `KILL_TEST.md`.
+- LIN, the single-wire bus cars use, was an eighth hold-out, and the first set
+  on the chip as it stands: with the design frozen for tapeout there was no
+  stage 2 to fall back on. It passes every case fixed in advance, against an
+  independent reference master and slave: frames of 1 to 8 bytes, a master
+  node with its own slave task on one chip, a header nobody answers (flagged
+  by every node), a break that cuts a response, and clocks 0.5% and 1.5% off,
+  at 19.2, 10.4 and 9.6 kbit/s through the prescaler. It is 30 instructions
+  with 2 role-dependent, and its 33 recorded harts match the Verilog tick for
+  tick. The host computes the checksum and the identifier's parity bits. It is
+  not yet proven whole.
 - The chip around the harts is proven as well: the host port, program memory,
   hart registers, both queues, pin rotation and outputs, for any hart
   behaviour and a host that keeps the datasheet's timing. A monitor that

@@ -87,7 +87,7 @@ Bits 31 to 28 hold the opcode. Unused bits must be 0.
 | 9 | `mode` | only for `lose_to` and `on_break` |
 
 "Role-dependent" means the instruction can make control flow differ between
-roles. A program should have few of them; the seven reference programs have
+roles. A program should have few of them; the eight reference programs have
 at most 3.
 
 ### set: drive or release a pin
@@ -377,7 +377,7 @@ a checker that flags a bad start or stop bit.
 | Tool | Use |
 |---|---|
 | `janus.py` | Assembler (`Prog`) and the reference model the chip is checked against |
-| `protocols.py` | UART, SPI, I2C, 1-Wire, CAN, low-speed USB and SWD programs |
+| `protocols.py` | UART, SPI, I2C, 1-Wire, CAN, low-speed USB, SWD and LIN programs |
 | `encode.py` | Turns a `Prog` into 32-bit words (`assemble`) and trap registers (`config_words`) |
 | `check_sync.py` | Static check of the `sync` rule |
 | `host/janus_host.py` | Host driver for the chip's SPI port, for a PC or MicroPython |

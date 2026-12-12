@@ -2915,3 +2915,165 @@ emptied or cleared it. The bench now does the same:
   need an adversary fault to fire again. The new test catches the one that
   was left from the queue: deleting line 292, so `keep_n` is not cleared
   when the hart loses arbitration. No random program reached that case.
+
+## Hold-out test: LIN
+
+Fixed before any LIN program was written. LIN, the single-wire bus cars use
+for switches, lamps and sensors, was not considered when the ISA was
+designed. Scope is the frame: a master sends a header (a break, a sync byte
+of 0x55 and a protected identifier), and one node sends the response (1 to
+8 data bytes and a checksum). Every byte is a UART byte, least significant
+bit first, on an open-drain line with a pull-up.
+
+The chip is frozen for tapeout. So, unlike the earlier hold-outs, there is
+no stage 2: the program must pass on the chip as it is, and a case it cannot
+meet stands as a failure. PASS means rules 1, 3, 4 and 5 above, plus every
+case below:
+
+- A Janus master, a Janus slave and a witness exchange frames with 1, 2, 4
+  and 8 data bytes. An independent decoder reads every field: a break of at
+  least 13 bit times, a delimiter of at least 1, the sync byte, the
+  identifier and both its parity bits, the data and the checksum, classic
+  and enhanced. The witness counts no violation.
+- A Janus master against a reference slave, and a reference master against
+  a Janus slave, the same way. A slave answers only the identifier it is
+  given, and lets every other frame pass.
+- A Janus master with a Janus slave on the same chip, as the master node's
+  own slave task, publishing to a reference slave that subscribes.
+- A header nobody answers is counted as a violation by the master and the
+  witness, and the next frame is clean.
+- A break in the middle of a frame aborts it: every node starts again at the
+  new header, and that frame is received correctly.
+- A reference master 0.5% fast or slow, and a reference slave 1.5% fast or
+  slow that leaves a gap before its response and between its bytes, with
+  every frame read correctly.
+- The real bit rates fit the chip's clock: 19.2, 10.4 and 9.6 kbit/s at 25
+  MHz, each within 0.5% using the prescaler.
+
+Out of scope, as the chip cannot do them: computing or checking the
+checksum and the identifier's parity bits, which the host does as it does
+for a USB token's CRC5. Also out of scope: wake-up, sleep, the diagnostic
+transport layer, schedule tables (the host's job), collisions of
+event-triggered frames, and the physical layer.
+
+Values taken from the LIN 2.2A specification and ISO 17987, to be checked
+against them: a slave detects a break after 11 dominant bit times; the
+master's clock is within 0.5% and a synchronised slave's within 1.5%; the
+parity bits are P0 = ID0 ^ ID1 ^ ID2 ^ ID4 and P1 = !(ID1 ^ ID3 ^ ID4 ^
+ID5); the checksum is the inverted 8-bit sum with carry, over the data
+(classic) or over the protected identifier and the data (enhanced).
+
+As for the other seven, the program must then be proven whole in all three
+roles at once, with a cover run and planted bugs that break the proof, and
+its harts replayed on the Verilog.
+
+### Hold-out result
+
+PASSES every pre-registered case, on the chip as it is. Run
+`python test_lin.py`: 11 of 11.
+
+`protocols.lin(bit, div)` is 30 instructions with 2 role-dependent ones (the
+`match` that lets a slave step aside, and the `choice` that ends its
+response), and two hold traps:
+
+- **11 bit times low is a break.** The trap takes every node to the rest
+  of the header from wherever it is, as the standard asks, and no byte is
+  ever low that long. The master's own break is one long timed bit that the
+  trap cuts short, so all three harts leave it on the same tick.
+- **14 bit times high ends the frame.** At that point the loop counter says
+  whether the node was still waiting for its identifier or its first
+  response byte. If it was, the node counts a violation with the
+  restarted-CRC trick from USB, so a header nobody answers is flagged.
+
+A slave's host sets its address register to the protected identifier it
+answers. The slave stores every identifier, and becomes a witness for a
+frame that isn't its own, logging the response as a subscriber does. So one
+chip is a master node with its own slave task (hart 0 the master, hart 1
+the slave), or two slaves.
+
+How the cases came out:
+
+| Case | Result |
+|---|---|
+| Janus master, two slaves and a witness, 1, 2, 4 and 8 bytes, classic and enhanced | the decoder reads every field; no violations |
+| Janus master and its slave task against a reference slave that publishes and subscribes | pass |
+| Reference master against a Janus slave, which answers only its own identifier | pass |
+| A header nobody answers | the master, the witness and the slave that stepped aside each count 1; the next frame is clean |
+| A break inside a response | every node starts again; the next frame is clean; the witness counts the cut byte |
+| Reference master 0.5% fast or slow; reference slave 1.5% fast or slow, gaps of 2 bit times | pass |
+| A 20-bit break | pass |
+| 19.2, 10.4 and 9.6 kbit/s at 25 MHz | 14 ticks with `div` 92, 27 with 88, and 12 with 216: +0.006%, +0.035% and +0.006% |
+
+Stress (`python test_lin.py stress`): 30 random runs of each kind at each of
+8 bit times from 8 to 127 ticks, 720 in all, are clean. The kinds:
+
+- four frames between Janus nodes;
+- a reference master within 0.5%, with a break of 13 to 20 bit times;
+- a reference slave within 1.5%, with gaps of 0 to 3 bit times.
+
+At 6 ticks a bit, one run in 90 failed: a reference slave 1.5% off was
+misread, as sampling sits only 3 ticks from a bit's edge there.
+
+Planted bugs in the program (`python test_lin.py mutants`): 11 of 11
+caught:
+
+- `match` removed;
+- `choice` removed;
+- arbitration left on;
+- a missing response not flagged;
+- the response or the identifier stored by the wrong party;
+- the break trap at 13 bit times;
+- the quiet trap at 9;
+- the delimiter checked;
+- a 12-bit break;
+- a sync byte one pair short.
+
+Findings:
+
+- **A slave finishes the byte it is sending under a break.** A node knows a
+  break only after 11 bit times low, but a byte takes 9 to its stop bit. So
+  a slave cut off by the master's break always finishes its current byte,
+  garbled on the wire, and waits in its stop bit for the line to rise. The
+  rest of its response stays queued, and its host has to decide what to send
+  next.
+
+  This also meant that `keep`, which keeps a cut-off byte queued, could never
+  matter here. A planted bug showed it, and `keep` was taken out. The same
+  test first let "arbitration on" survive, because only zeros went out under
+  the break; it now sends ones there.
+- **A slave must not lose arbitration to the break.** A master's break pulls
+  the line under a slave that is sending a 1. With arbitration on, the
+  slave would lose its role and its whole queue. The program turns
+  arbitration off, as 1-Wire does.
+- **Two bugs in the reference devices, found by the stress run before any in
+  the program:**
+  - the reader waited out the whole stop bit before looking for the next
+    start bit, so a slower sender drifted out of step byte by byte;
+  - the slave then started its response in the middle of the identifier's
+    stop bit.
+
+  Both are fixed. A real receiver hunts for the start bit from mid stop bit.
+
+Limits:
+
+- **The checksum and the parity bits are the host's to compute and check.**
+  A slave answers a protected identifier with wrong parity by not answering,
+  since it doesn't match. The witness doesn't flag bad parity or a bad
+  checksum.
+- **One identifier per hart.** A slave hart answers one identifier.
+- **No length check.** A response is as long as the slave's queue makes it,
+  up to its STOP entry. Listeners don't check the length, which the host
+  knows from the cluster's description file.
+- **Frame spacing.** The next header must come at least 14 bit times after
+  the last byte, and a gap inside a frame must be shorter than that.
+- **Wake-up, sleep and event-triggered frames aren't covered.**
+
+Checks:
+
+- **Model:** all other model suites unchanged (43, 9, 16, 20, 8 and 6), and
+  `check_sync.py` finds LIN's 4 sync bits inside the rule.
+- **Verilog:** the replay runs 826 harts tick for tick, the 33 LIN harts
+  among them, all 826 again after a restart, and all 826 with the prescaler
+  at 1, 2, 3 and 7.
+- **Janus Live:** its JavaScript port matches the model on all 826 harts,
+  5.4 million ticks.
