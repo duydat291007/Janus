@@ -76,7 +76,7 @@ Everything below was checked in simulation or by formal proof.
   cannot change what the hart does, and the other 2 need 4,096 bits after a
   fault. The host adds to the queue mid-run in the replay too, as it can on
   the chip.
-- The first eight protocol programs are proven whole, each in all three roles at once:
+- All nine protocol programs are proven whole, each in all three roles at once:
   a sender or controller, a receiver or target, and a witness. Each proof
   runs the program word for word on three real harts. 1-Wire is also proven
   at its real 1 us timing, with the prescaler set by the program itself.
@@ -202,7 +202,14 @@ Everything below was checked in simulation or by formal proof.
   0xAA, both sides at once (the host wins), keyboards at 10 and 16.7 kHz,
   and a missing ACK flagged. It is 45 instructions with 2 role-dependent,
   and its 22 recorded harts match the Verilog tick for tick. The host
-  computes and checks the parity bit. It is not yet proven whole.
+  computes and checks the parity bit. It is proven whole too, in all three
+  roles at once, for any load address and any bytes queued at any time. A
+  monitor that knows only PS/2's framing reads every frame both ways: start,
+  byte, parity and stop bits, an inhibit of over 100 us before each host
+  frame, the device's ACK, and every clock half 30 to 50 us. Each side
+  stores the byte and parity bit the other took. The proof also shows the two
+  sides never collide: both poll loops take exactly 18 us, so whichever
+  starts first is always seen by the other in time.
 - The chip around the harts is proven as well: the host port, program memory,
   hart registers, both queues, pin rotation and outputs, for any hart
   behaviour and a host that keeps the datasheet's timing. A monitor that
@@ -262,6 +269,7 @@ bash prove_can_arb.sh
 bash prove_usb.sh
 bash prove_swd.sh
 bash prove_lin.sh
+bash prove_ps2.sh
 bash prove_prescale.sh  # any prescaler only slows a hart down
 bash prove_chip_ind.sh  # the chip around the harts
 bash sim_chip_ind.sh    # its harness, with a random host and random harts

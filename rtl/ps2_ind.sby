@@ -1,0 +1,23 @@
+[tasks]
+prove
+bmc
+
+[options]
+prove: mode prove
+prove: depth 10
+bmc: mode bmc
+bmc: depth 30
+timeout 6000
+
+[engines]
+smtbmc bitwuzla
+
+[script]
+read -formal janus_hart.v
+read -formal ps2_ind.sv
+prep -top ps2_ind
+
+[files]
+janus_hart.v
+ps2_ind.sv
+ps2_rom.vh

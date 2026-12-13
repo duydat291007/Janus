@@ -17,6 +17,7 @@ bash mutate_usb.sh > "$OUT/f_usb.txt" 2>&1
 bash mutate_chip_ind.sh > "$OUT/f_chip_ind.txt" 2>&1
 bash mutate_swd.sh > "$OUT/f_swd.txt" 2>&1
 bash mutate_lin.sh > "$OUT/f_lin.txt" 2>&1
+bash mutate_ps2.sh > "$OUT/f_ps2.txt" 2>&1
 bash mutate_prescale.sh > "$OUT/f_prescale.txt" 2>&1
 bash mutate_onewire_div.sh > "$OUT/f_onewire_div.txt" 2>&1
 echo "--- chip bugs"; echo "caught $(grep -c CAUGHT "$OUT/f_chip.txt")"; grep -vE "^CAUGHT" "$OUT/f_chip.txt" | cut -c1-80
@@ -59,6 +60,9 @@ echo "--- SWD harness simulation"; bash sim_swd.sh 2>&1 | tail -3
 echo "--- LIN proof bugs"; echo "broke $(grep -c BROKE "$OUT/f_lin.txt")"; grep -vE "^BROKE" "$OUT/f_lin.txt" | cut -c1-80
 echo "--- LIN proof"; timeout 3600 bash prove_lin.sh 2>&1 | grep -E "DONE" | sed 's/.*\] *//' | cut -c1-40
 echo "--- LIN harness simulation"; bash sim_lin.sh 2>&1 | tail -3
+echo "--- PS/2 proof bugs"; echo "broke $(grep -c BROKE "$OUT/f_ps2.txt")"; grep -vE "^BROKE" "$OUT/f_ps2.txt" | cut -c1-80
+echo "--- PS/2 proof"; timeout 3600 bash prove_ps2.sh 2>&1 | grep -E "DONE" | sed 's/.*\] *//' | cut -c1-40
+echo "--- PS/2 harness simulation"; bash sim_ps2.sh 2>&1 | tail -3
 echo "--- prescaler proof bugs"; echo "broke $(grep -c BROKE "$OUT/f_prescale.txt")"; grep -vE "^BROKE" "$OUT/f_prescale.txt" | cut -c1-80
 echo "--- prescaler proof"; timeout 1800 bash prove_prescale.sh 2>&1 | grep -E "DONE" | sed 's/.*\] *//' | cut -c1-40
 echo "--- prescaler cover"; PRESCALE_TASK=cover timeout 1800 bash prove_prescale.sh 2>&1 | grep -E "DONE" | sed 's/.*\] *//' | cut -c1-40

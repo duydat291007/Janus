@@ -3336,3 +3336,124 @@ PS/2's one `sync` bit inside the rule. The replay runs 848 harts on the
 Verilog tick for tick, PS/2's 22 among them. All 848 also pass after a
 restart and with the prescaler at 1, 2, 3 and 7, and the JavaScript port
 matches on all 848.
+
+### PS/2 proven whole
+
+`rtl/ps2_ind.sv` proves the program by k-induction on three real harts: a
+host, a device and a witness, running PS/2's 45 words exactly as the
+assembler emits them (`rtl/gen_ps2_rom.py` checks the program's shape). It
+holds for:
+
+- any load address;
+- any queue entries arriving at any time, on both sides;
+- anything on the two pins the program does not use.
+
+The program's timings are fixed numbers of 1 µs ticks: a clock half of 36,
+poll bits of 8, the request trap at 104 and the wait after the ACK of 64.
+
+Assumed:
+
+- the harts leave reset together, with the request trap set;
+- an entry stays at the head of the host's queue until it is popped (the
+  device's queue may change at any time);
+- the program's queue rule: data entries only;
+- two open-drain lines with pull-ups.
+
+Claims:
+
+- **WIRE.** A monitor that sees only the two lines, and knows only PS/2's
+  framing, reads every frame correctly:
+  - a device-to-host frame is 11 bits read as the clock falls: a start bit
+    (0), the byte the device took, the parity bit it took, a stop bit (1);
+  - a host-to-device frame follows a clock low for at least 100 µs with the
+    data line low as the clock rises, then 10 bits read as the clock rises
+    (the byte and parity bit the host took, a stop bit) and the device's ACK
+    (0) on the 11th;
+  - every clock half inside a frame lasts 30 to 50 µs.
+- **DATA.** Each side stores the byte the other took, then an entry with the
+  parity bit it read in bit 7. Each takes from its queue exactly what it
+  sends: a byte, then its parity entry.
+- **WITNESS.** The witness drives nothing and takes nothing. It logs each
+  entry on the tick the receiver stores it.
+- **CLEAN.** No hart counts a violation, loses arbitration, clears a queue
+  or touches another pin.
+
+What makes it inductive:
+
+- **The host and the device go round the polling loop together.** From one
+  data-line poll bit to the next takes each of them exactly 18 ticks, whatever
+  their queues hold: the host's way round is a tick longer to its clock poll
+  when it has a byte and a tick shorter after it. So the gap between their
+  poll bits never changes while the bus is idle. A device frame or reset
+  leaves it at 0, and a host frame at 0 or 1. The invariant gives each hart's
+  place in the loop as ticks since its last data poll and keeps the gap in
+  that set. With it, the device always sees the host's inhibit before its
+  clock poll, and the host always sees the device's start bit. Neither side
+  can start a byte the other misses, and they never collide.
+- **The witness drifts.** Its loop is 18 or 19 ticks, so it can be anywhere.
+  At a device frame's start it either has seen the start bit and is on its
+  way in, or missed it in its last poll and will see it in the next. The
+  invariant states which, by the ticks since the start bit began. Either way
+  it is waiting for the clock before the device's first fall, about 44 ticks
+  after the start bit.
+- **In a frame the three are in step.** The device counts each clock half;
+  the host and the witness wait to see each edge, at the same word and bit.
+  The device's count plus how long the clock has held its level is fixed
+  for each word and state. The hold counter is tied to the monitor's count
+  too, so the request trap fires only after the host's inhibit has lasted 104
+  ticks, and never in a frame.
+- **Each hart's receive register holds the frame's bits so far**, the newest
+  on top, and each sender drives the current bit with the rest still to
+  send. The monitor's bits are the frame's bits for the edges it has seen.
+
+The proof closes at depth 10 in about a minute with Bitwuzla.
+
+Findings while building it:
+
+- **No collision, by timing alone.** The host's inhibit and the device's
+  start bit would race only if the device polled the clock several ticks
+  ahead of the host. The 18-tick loop rules that out, so the program never
+  needs to settle a collision. The model's "both at once" test starts both
+  sides together; the proof covers every arrival time.
+- **A Yosys quirk.** Inside a harness function, a `case` item that lists
+  several labels is misread by Yosys and read correctly by iverilog. The
+  simulation passed and the solver failed a true assertion. Those functions
+  are now chains of tests.
+- **One assumption was not needed.** The proof first assumed, as LIN's
+  does, that each side's queue keeps its head until popped. A planted bug
+  that dropped the rule for the device's queue left the proof passing: the
+  device reads its queue only on the tick it takes an entry, and the proof
+  checks what it took then. The host needs the rule, since it decides to
+  inhibit on seeing a byte and takes it only later, in the request. The proof
+  now assumes it for the host alone.
+- **Twelve-bit sums wrap.** A clock count plus a level count can wrap to the
+  expected value from an unreachable state, so each such check now bounds
+  the level count too.
+
+The harness simulation (`rtl/sim_ps2.sh`) runs the same module on random
+inputs: 24 runs, 396 bytes from the device and 564 from the host, nearly a
+million ticks, with every assertion checked on every tick.
+
+Planted bugs (`rtl/mutate_ps2.sh`): all 21 break the proof, 20 already in
+simulation. They span three places:
+
+- **the program (10):**
+  - the device starting without looking at the clock;
+  - the parity bit sent from no queue entry;
+  - the device's byte stored by the device;
+  - a device byte one bit short, or sent on clock halves of 24 µs;
+  - the stop bit 0, or the ACK 1;
+  - a host frame read as the clock falls;
+  - the clock owned by the host;
+  - an inhibit of 60 µs;
+- **the hart (5):**
+  - the pin seen a tick early;
+  - `load` taking a wrong byte;
+  - a clock low half 8 ticks short;
+  - a rising edge that samples nothing;
+  - a high line counted as held;
+- **the proof's own assumptions and monitor (6):**
+  - the host's queue allowed to change before it is taken;
+  - a monitor that wants an inhibit of 110 µs, expects the parity bit
+    inverted, wants clock halves of 40 µs, or expects a host frame's stop
+    bit 0 or its ACK 1.
