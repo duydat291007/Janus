@@ -37,6 +37,8 @@ DEMO = [
     ("CAN", lambda: p.can(16), "One open-drain bus with arbitration, bit stuffing and a CRC-15."),
     ("USB", lambda: p.usb(16), "Low-speed USB on D+/D-: NRZI, bit stuffing, CRC16 and handshakes."),
     ("SWD", lambda: p.swd(8), "ARM Serial Wire Debug: requests, acknowledgements, 32-bit reads and writes."),
+    ("LIN", lambda: p.lin(16), "The car bus: a break, a sync byte and an identifier, then one node's answer."),
+    ("PS/2", lambda: p.ps2(), "The keyboard port: the device drives the clock, and either side may start."),
 ]
 
 
@@ -67,7 +69,9 @@ def presets():
     what the tests send."""
     import reference as ref
     import test_can
+    import test_lin
     import test_onewire
+    import test_ps2
     import test_swd
     import test_usb
     from janus import RESTART, STOP, WITNESS
@@ -75,6 +79,8 @@ def presets():
         role=role, tx=plain(list(tx)), addr=addr, fault=fault, name=name)
     swd_init = test_swd.INIT
     word = 0x12345678
+    pid, other = ref.lin_pid(0x10), ref.lin_pid(0x23)
+    lin_answer = test_lin.response([0x11, 0x22, 0x33, 0x44], pid)
     return {
         "UART": [
             dict(name="Send \"Janus\"", ticks=16 * 11 * 5 + 200,
@@ -128,6 +134,27 @@ def presets():
             dict(name="No target answers", ticks=8 * 2 * 220,
                  harts=[H("C", swd_init + test_swd.host_read(0, 0), name="host (probe)"),
                         H(WITNESS)]),
+        ],
+        "LIN": [
+            dict(name="A header, and the slave's 4-byte answer", ticks=16 * 110,
+                 harts=[H("C", [pid], name="master"),
+                        H("T", lin_answer + [STOP], addr=pid, name="slave for 0x10"), H(WITNESS)]),
+            dict(name="Two slaves; a header nobody answers is flagged", ticks=16 * 230,
+                 harts=[H("C", [pid, ref.lin_pid(0x08)], name="master"),
+                        H("T", lin_answer + [STOP], addr=pid, name="slave for 0x10"),
+                        H("T", test_lin.response([0x5A], other) + [STOP], addr=other,
+                          name="slave for 0x23"), H(WITNESS)]),
+        ],
+        "PS/2": [
+            dict(name="The keyboard sends two scan codes", ticks=3400,
+                 harts=[H("A", name="host"), H("B", test_ps2.queued([0x1C, 0xF0]), name="keyboard"),
+                        H(WITNESS)]),
+            dict(name="The host sends a command", ticks=1800,
+                 harts=[H("A", test_ps2.queued([0xED]), name="host"), H("B", name="keyboard"),
+                        H(WITNESS)]),
+            dict(name="Both at once: the host goes first", ticks=3400,
+                 harts=[H("A", test_ps2.queued([0xED]), name="host"),
+                        H("B", test_ps2.queued([0x1C]), name="keyboard"), H(WITNESS)]),
         ],
     }, (STOP, RESTART, ref)
 
