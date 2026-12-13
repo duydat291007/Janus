@@ -3077,3 +3077,120 @@ Checks:
   at 1, 2, 3 and 7.
 - **Janus Live:** its JavaScript port matches the model on all 826 harts,
   5.4 million ticks.
+
+### LIN proven whole
+
+`rtl/lin_ind.sv` proves the program by k-induction on three real harts: a
+master, a slave and a witness, running LIN's 30 words exactly as the
+assembler emits them (`rtl/gen_lin_rom.py` checks the program's shape). It
+holds for:
+
+- any bit time from 9 to 127 ticks, which covers the real rates (12 to 31
+  ticks through the prescaler);
+- any load address;
+- any address for the slave;
+- any queue entries arriving at any time.
+
+Assumed:
+
+- the harts leave reset together, with the two hold traps set;
+- a queue entry stays at its head until it is popped;
+- the program's queue rules: the master's queue holds identifiers, and the
+  slave's holds only data and STOP entries;
+- an open-drain line with a pull-up.
+
+Claims:
+
+- **WIRE.** A monitor that sees only the line, and knows only LIN's framing,
+  reads every frame correctly:
+  - a break of at least 13 bit times, then a delimiter of at least one;
+  - then bytes back to back, every cell exactly one bit time long: the sync
+    byte 0x55, the identifier the master took, and the bytes the slave took;
+  - every frame has both header bytes, and nothing else ever pulls the line
+    low.
+- **DATA.** Every byte goes where it should:
+  - the master takes one identifier per frame, and only when it has one;
+  - the slave stores it, and answers only its own address, with its
+    queue's bytes up to a STOP entry or an empty queue;
+  - the master stores each byte, and nothing else is taken or stored.
+- **VIOL.** A violation is counted exactly at the end of a frame with no
+  response byte, and nowhere else. All three harts' counts are always equal.
+- **WITNESS.** The witness drives nothing and takes nothing. It logs each
+  identifier and response byte on the tick the hart it is for stores it.
+- **CLEAN.** No hart loses arbitration, clears a queue, or touches another
+  pin.
+
+What makes it inductive:
+
+- **The harts are almost always in step.** Every hart sees the same line
+  with the same two-tick lag, so both hold traps fire on the same tick in all
+  three. A trap sets every hart's bit edge to that tick. A listener sees a
+  `sync` bit two ticks late and takes the owner's edge as its own.
+
+  So the invariant mostly says "these three are the same". The exceptions
+  are written out:
+  - the two ticks of each `sync` bit;
+  - the master's first claim, which the others leave two ticks later;
+  - a slave that has finished, or had nothing to send, and has gone back to
+    `idle`;
+  - one start-up race. If the master starts its first break on exactly the
+    tick the others' quiet count reaches 14 bit times, they take the quiet
+    trap and join the break one tick later still.
+- **Both hold counters are tied to the monitor's own count** of how long the
+  line has been at its level. This gives the solver exactly when each trap
+  can fire, and that no byte lasts long enough to set one off.
+
+The proof closes at depth 10 in under 3 minutes with Bitwuzla.
+
+Findings while building it:
+
+- **One assumption had to be written down.** A solver counterexample used a
+  queue entry with the control value 3, which is neither data, STOP nor
+  RESTART; the hart's `choice` passes over it and `load` sends it as data.
+  The program's rule is that the slave's queue holds only data and STOP
+  entries, and the proof now assumes that.
+- **The floor is 9 ticks.** At 8 ticks induction does not close. The
+  invariants on where a byte's bits sit on the line no longer hold, and the
+  proof makes no claim there. The model tests run clean from 8 ticks.
+
+The harness simulation (`rtl/sim_lin.sh`) runs the same module on random
+inputs: 24 runs at bit times from 9 ticks, 1,440 frames (525 answered, 891
+unanswered), 3,270 response bytes and 4.3 million ticks, with every
+assertion checked on every tick.
+
+Planted bugs (`rtl/mutate_lin.sh`): all 29 break the proof, 26 already in
+simulation. They span three places:
+
+- **the program (13):**
+  - a 12-bit break;
+  - the delimiter held low;
+  - a sync byte one pair short;
+  - the identifier sent or stored by the wrong party;
+  - no address filter;
+  - a slave that never stops;
+  - the response sent or stored by the wrong party;
+  - a missing response not flagged;
+  - each hold trap at 8 bit times;
+  - arbitration left on;
+- **the hart (10):**
+  - the pin seen a tick early;
+  - `claim` blind to a falling line;
+  - `load` taking a wrong byte;
+  - a loop that doesn't count down;
+  - a bad CRC that counts nothing;
+  - a `sync` edge set a tick late;
+  - a trap or a `match` that leaves the role;
+  - `choice` passing over a STOP;
+  - a high line counted as held while a hart pulls it low;
+- **the proof's own assumptions and monitor (6):**
+  - a bit time of 8;
+  - a monitor that wants a 14-bit break, expects sync byte 0x56, or takes
+    the identifier from the slave;
+  - the master's queue allowed to change before it is taken;
+  - the slave's queue allowed to hold RESTART.
+
+One of these breaks the proof only through the invariant that pins the
+harts' configuration, not through a claim: arbitration left on. The proof's
+master never cuts a response with a break, so arbitration never comes into
+play there. The model test with a break cutting a response
+(`test_lin.py mutants`) is what catches it.

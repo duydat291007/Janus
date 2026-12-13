@@ -76,7 +76,7 @@ Everything below was checked in simulation or by formal proof.
   cannot change what the hart does, and the other 2 need 4,096 bits after a
   fault. The host adds to the queue mid-run in the replay too, as it can on
   the chip.
-- The first seven protocol programs are proven whole, each in all three roles at once:
+- All eight protocol programs are proven whole, each in all three roles at once:
   a sender or controller, a receiver or target, and a witness. Each proof
   runs the program word for word on three real harts. 1-Wire is also proven
   at its real 1 us timing, with the prescaler set by the program itself.
@@ -187,8 +187,14 @@ Everything below was checked in simulation or by formal proof.
   by every node), a break that cuts a response, and clocks 0.5% and 1.5% off,
   at 19.2, 10.4 and 9.6 kbit/s through the prescaler. It is 30 instructions
   with 2 role-dependent, and its 33 recorded harts match the Verilog tick for
-  tick. The host computes the checksum and the identifier's parity bits. It is
-  not yet proven whole.
+  tick. The host computes the checksum and the identifier's parity bits.
+  It is proven whole too, in all three roles at once, for any bit time from 9
+  ticks and any slave address. A monitor that knows only LIN's framing reads
+  a break of at least 13 bit times, a delimiter, then the sync byte, the
+  master's identifier and the slave's bytes, every bit exactly one bit time.
+  The slave stores each identifier and answers only its own, the master
+  stores every byte, and every hart counts a violation exactly when a frame
+  ends with no response.
 - The chip around the harts is proven as well: the host port, program memory,
   hart registers, both queues, pin rotation and outputs, for any hart
   behaviour and a host that keeps the datasheet's timing. A monitor that
@@ -221,6 +227,7 @@ python test_onewire.py
 python test_can.py
 python test_usb.py
 python test_swd.py
+python test_lin.py
 python test_adversary.py
 python check_sync.py
 ```
@@ -245,6 +252,7 @@ bash prove_can.sh
 bash prove_can_arb.sh
 bash prove_usb.sh
 bash prove_swd.sh
+bash prove_lin.sh
 bash prove_prescale.sh  # any prescaler only slows a hart down
 bash prove_chip_ind.sh  # the chip around the harts
 bash sim_chip_ind.sh    # its harness, with a random host and random harts

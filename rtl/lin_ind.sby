@@ -1,0 +1,23 @@
+[tasks]
+prove
+bmc
+
+[options]
+prove: mode prove
+prove: depth 10
+bmc: mode bmc
+bmc: depth 40
+timeout 6000
+
+[engines]
+smtbmc bitwuzla
+
+[script]
+read -formal janus_hart.v
+read -formal lin_ind.sv
+prep -top lin_ind
+
+[files]
+janus_hart.v
+lin_ind.sv
+lin_rom.vh
