@@ -1276,3 +1276,223 @@ def decode_lin(trace, bit):
                          enhanced_ok=data[-1] == lin_checksum(data[2:-1], data[1]))
         frames.append(f)
     return frames
+
+
+# PS/2 (the keyboard and mouse port): two open-drain lines, CLK and DATA,
+# pulled up. The device always drives the clock. Device to host: start (0),
+# 8 data bits least significant first, odd parity, stop (1), each read as
+# CLK falls. Host to device: the host holds CLK low (an inhibit), pulls DATA
+# low and lets CLK go; the device clocks in 8 data bits, parity and stop,
+# each read as CLK rises, and answers with DATA low for an 11th clock.
+# Times in ticks of 1 us.
+
+PS2_INHIBIT = 100        # the least a host holds CLK low to ask to send
+PS2_REQUEST_SEEN = 60    # a low longer than any clock half: a host's inhibit
+
+
+def ps2_parity(byte):
+    """The odd parity bit: the 8 data bits and it have an odd number of 1s."""
+    return 1 ^ bin(byte & 0xFF).count("1") & 1
+
+
+class Ps2Device(Agent):
+    """A keyboard: sends the bytes queued in `send`, and answers what the host
+    sends: 0xFF (reset) with 0xFA then 0xAA, anything else with 0xFA.
+    half: each clock half in ticks, which may be fractional."""
+
+    def __init__(self, bus, half=40, send=(), answer=True, ack=True):
+        super().__init__(bus)
+        self.half, self.answer, self.ack = half, answer, ack
+        self.send, self.got, self.sent = list(send), [], []
+        self.total, self.done = 0.0, 0
+        self.gen = self._go()
+
+    def _wait(self, halves):
+        self.total += self.half * halves
+        ticks = round(self.total) - self.done
+        self.done += ticks
+        return _wait(ticks)
+
+    def _clock(self):
+        """One clock pulse: low, then high. Returns DATA as CLK rises."""
+        self.out["CLK"] = 0
+        yield from self._wait(1)
+        self.out["CLK"] = None
+        yield from self._wait(1)
+        return self.bus.wire["DATA"]
+
+    def _send(self, byte):
+        bits = [0] + [byte >> i & 1 for i in range(8)] + [ps2_parity(byte), 1]
+        for b in bits:
+            self.out["DATA"] = 0 if b == 0 else None
+            yield from self._wait(0.5)          # data set while the clock is high
+            self.out["CLK"] = 0
+            yield from self._wait(1)
+            self.out["CLK"] = None
+            yield from self._wait(0.5)
+        self.out["DATA"] = None
+        self.sent.append(byte)
+
+    def _receive(self):
+        self.total, self.done = 0.0, 0
+        bits = []
+        for _ in range(10):                     # 8 data, parity, stop
+            b = yield from self._clock()
+            bits.append(b)
+        byte = sum(b << i for i, b in enumerate(bits[:8]))
+        ok = bits[8] == ps2_parity(byte) and bits[9] == 1
+        if self.ack:
+            self.out["DATA"] = 0                # the ACK
+        yield from self._clock()
+        self.out["DATA"] = None
+        self.got.append((byte, ok))
+        if self.answer and ok:
+            self.send += [0xFA, 0xAA] if byte == 0xFF else [0xFA]
+
+    def _go(self):
+        high = 0
+        while True:
+            if self.bus.wire["CLK"] == 0:
+                # The host holds the clock: wait for it to let go, then see
+                # whether it asks to send.
+                while self.bus.wire["CLK"] == 0:
+                    yield
+                high = 0
+                if self.bus.wire["DATA"] == 0:
+                    yield from _wait(round(self.half / 2))
+                    yield from self._receive()
+                continue
+            high += 1
+            if self.send and high >= 50:        # the bus has been idle 50 us
+                self.total, self.done = 0.0, 0
+                yield from self._send(self.send.pop(0))
+                high = 0
+                continue
+            yield
+
+
+class Ps2Host(Agent):
+    """Reads the device's frames and sends the bytes queued in `send`, each
+    with its own parity unless `bad_parity`. Records each byte received with
+    whether its parity and framing were right, and each ACK."""
+
+    def __init__(self, bus, send=(), gap=200):
+        super().__init__(bus)
+        self.send, self.gap = list(send), gap
+        self.got, self.acks = [], []
+        self.gen = self._go()
+
+    def _fall(self):
+        """Wait for CLK to fall, then return DATA."""
+        while self.bus.wire["CLK"] == 1:
+            yield
+        return self.bus.wire["DATA"]
+
+    def _rise(self):
+        while self.bus.wire["CLK"] == 0:
+            yield
+        return self.bus.wire["DATA"]
+
+    def _go(self):
+        quiet = 0
+        while True:
+            if self.bus.wire["CLK"] == 0:        # the device starts a frame
+                bits = [self.bus.wire["DATA"]]
+                for _ in range(10):
+                    yield from self._rise()
+                    b = yield from self._fall()
+                    bits.append(b)
+                byte = sum(b << i for i, b in enumerate(bits[1:9]))
+                self.got.append((byte, bits[0] == 0 and bits[9] == ps2_parity(byte)
+                                 and bits[10] == 1))
+                yield from self._rise()
+                quiet = 0
+                continue
+            quiet += 1
+            if self.send and quiet >= self.gap:
+                byte = self.send.pop(0)
+                self.out["CLK"] = 0             # inhibit, then ask to send
+                yield from _wait(PS2_INHIBIT + 10)
+                self.out["DATA"] = 0
+                yield from _wait(5)
+                self.out["CLK"] = None
+                while self.bus.wire["CLK"] == 0:   # its own hold, letting go
+                    yield
+                for b in [byte >> i & 1 for i in range(8)] + [ps2_parity(byte), 1]:
+                    yield from self._fall()
+                    yield from _wait(5)
+                    self.out["DATA"] = 0 if b == 0 else None
+                    yield from self._rise()
+                yield from self._fall()
+                ack = yield from self._rise()
+                self.acks.append(ack == 0)
+                while self.bus.wire["DATA"] == 0:
+                    yield
+                quiet = 0
+                continue
+            yield
+
+
+def decode_ps2(trace):
+    """Frames from the two wires alone. A CLK low longer than any clock half
+    is a host's inhibit: if DATA is low when CLK rises, a host-to-device
+    frame follows, read as CLK rises, with the device's ACK on the 11th
+    rising edge. Any other CLK fall starts a device-to-host frame, read as
+    CLK falls. Each frame lists its clock halves, for the timing rules."""
+    clk = [t["CLK"] for t in trace]
+    dat = [t["DATA"] for t in trace]
+    n, i, frames = len(trace), 1, []
+
+    def edges(start, rising):
+        """Ticks of the next CLK edges of one kind from start on."""
+        k = start
+        while k < n:
+            if k > 0 and clk[k - 1] != clk[k] and clk[k] == (1 if rising else 0):
+                yield k
+            k += 1
+
+    def runs(a, b):
+        out, k = [], a
+        while k < b:
+            j = k
+            while j < b and clk[j] == clk[k]:
+                j += 1
+            out.append(j - k)
+            k = j
+        return out
+
+    while i < n:
+        if not (clk[i - 1] == 1 and clk[i] == 0):
+            i += 1
+            continue
+        j = i
+        while j < n and clk[j] == 0:
+            j += 1
+        if j - i >= PS2_REQUEST_SEEN:
+            if j < n and dat[j] == 0:
+                ticks = list(zip(range(11), edges(j + 1, True)))
+                if len(ticks) < 11:
+                    break
+                bits = [dat[k] for _, k in ticks]
+                byte = sum(b << m for m, b in enumerate(bits[:8]))
+                end = ticks[-1][1]
+                frames.append(dict(dir="h2d", inhibit=j - i, byte=byte,
+                                   parity_ok=bits[8] == ps2_parity(byte), stop=bits[9],
+                                   ack=bits[10] == 0, halves=runs(j, end)))
+                i = end + 1
+            else:
+                frames.append(dict(dir="inhibit", inhibit=j - i))
+                i = j
+            continue
+        falls = [i] + [k for _, k in zip(range(10), edges(i + 1, False))]
+        if len(falls) < 11:
+            break
+        bits = [dat[k] for k in falls]
+        byte = sum(b << m for m, b in enumerate(bits[1:9]))
+        end = falls[-1]
+        while end < n and clk[end] == 0:
+            end += 1
+        frames.append(dict(dir="d2h", byte=byte, start=bits[0], stop=bits[10],
+                           parity_ok=bits[9] == ps2_parity(byte), halves=runs(i, end)))
+        i = end
+    return frames

@@ -23,6 +23,7 @@ jobs:
           python test_adversary.py
           python test_swd.py
           python test_lin.py
+          python test_ps2.py
           python check_sync.py
 
       - name: The browser demo's model against janus.py, on every recorded hart

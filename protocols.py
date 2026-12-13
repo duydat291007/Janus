@@ -1,6 +1,6 @@
-"""Eight protocols, each written once as a whole-protocol program."""
+"""Nine protocols, each written once as a whole-protocol program."""
 from janus import (ALL, INIT1, ONES, OPEN_DRAIN, PUSH_PULL, RESTART, STOP, Prog,
-                   crc_send_mask)
+                   WITNESS, crc_send_mask)
 
 A, B = "A", "B"  # UART sender and receiver
 C, T = "C", "T"  # controller and target
@@ -475,5 +475,95 @@ def lin(bit, div=0):
     p.branch("count0", "idle")
     p.counter(0)
     p.mode(width=1 | INIT1)  # a restarted CRC is never the residual ...
+    p.branch("crc_bad", "idle")  # ... so this always counts and jumps
+    return p
+
+
+def ps2(half=36, div=0):
+    """PS/2, the keyboard and mouse port: a host (H) and a device (D) on two
+    open-drain lines. The device drives the clock in both directions.
+
+    One tick is one microsecond (at 25 MHz, div=24 makes it so), and half is
+    each clock half, 30 to 50 us in the standard. Every byte goes with its
+    parity bit, which the host computes and checks: a sender's queue holds
+    each byte followed by an entry whose bit 0 is its odd parity bit, and a
+    receiver stores the byte, then an entry whose bit 7 is the parity bit
+    it read.
+
+    Either side may start. `idle` is a loop of two short poll bits, about
+    26 us in all, quick enough to catch any device's start bit before its
+    first clock rises:
+    - one on CLK, the host's: a 0 (holding the clock low) if it has a byte,
+      else a 1, which lets the line go;
+    - one on DATA, the device's: a 0 (its start bit) if it has a byte and
+      the clock was high, else a 1. A device never starts while the host
+      holds the clock, as the standard asks, so the host wins if both want
+      to send.
+    A hold trap on CLK low past 104 us (longer than any clock half) takes
+    every node to the host's request, so the inhibit lasts more than 100
+    us. DATA low takes every node to the device's frame. An ACK missing
+    after a host's byte counts a violation in every node.
+    half=36 keeps every clock half inside 30 to 50 us, with the
+    instructions between bits."""
+    p = Prog("ps2", {"CLK": OPEN_DRAIN, "DATA": OPEN_DRAIN})
+    if div:
+        p.mode(div=div)
+    # No arbitration: a node that lets DATA go while another holds it low
+    # must not lose its role or its queue.
+    p.mode(lose_to=None)
+    p.mode(clk="CLK", clk_owner=D, cpol=1)
+    p.hold_trap("CLK", 0, 104, "request")
+
+    p.label("idle")
+    p.load(H, imm=0xFF)
+    p.choice(H, [None], "host_poll")
+    p.load(H, imm=0x00)  # the host has a byte: hold the clock low
+    p.label("host_poll")
+    p.bits("CLK", H, dwell=8)  # every node reads the clock: last
+    p.load(D, imm=0xFF)
+    p.choice(D, [None], "device_poll")
+    p.branch("last0", "device_poll")  # the host holds the clock: wait
+    p.load(D, imm=0x00)  # the device has a byte: its start bit
+    p.label("device_poll")
+    p.bits("DATA", D, dwell=8)
+    p.branch("last0", "device_frame")
+    p.jump("idle")
+
+    # The device's frame: read as the clock falls.
+    p.label("device_frame")
+    p.mode(cpha=0)
+    p.load(D, imm=0x00)
+    p.clocked("DATA", D, 1, half)  # start bit
+    p.load(D)
+    p.clocked("DATA", D, 8, half)
+    p.store(H)
+    p.load(D)
+    p.clocked("DATA", D, 1, half)  # parity bit
+    p.store(H)
+    p.load(D, imm=0xFF)
+    p.clocked("DATA", D, 1, half)  # stop bit
+    p.jump("idle")
+
+    # The host's frame: read as the clock rises, then the device's ACK.
+    p.label("request")
+    p.set("DATA", D, None)  # a device that had started lets DATA go
+    p.set("DATA", H, 0)  # the host's start bit
+    p.step("CLK", H, 1, 10, sync=True)  # the host lets the clock go
+    p.mode(cpha=1)
+    p.load(H)
+    p.clocked("DATA", H, 8, half)
+    p.store(D)
+    p.load(H)
+    p.clocked("DATA", H, 1, half)  # parity bit
+    p.store(D)
+    p.load(H, imm=0xFF)
+    p.clocked("DATA", H, 1, half)  # stop bit: the host lets DATA go
+    p.load(D, imm=0x00)
+    p.clocked("DATA", D, 1, half)  # the ACK
+    # A device holds DATA low to the end of the ACK's clock: wait longer than
+    # any clock half before looking at the lines again. The device lets go.
+    p.step("DATA", D, 1, 64, free=True)
+    p.branch("last0", "idle")
+    p.mode(width=1 | INIT1)  # no ACK: a restarted CRC is never the residual ...
     p.branch("crc_bad", "idle")  # ... so this always counts and jumps
     return p

@@ -3194,3 +3194,145 @@ harts' configuration, not through a claim: arbitration left on. The proof's
 master never cuts a response with a break, so arbitration never comes into
 play there. The model test with a break cutting a response
 (`test_lin.py mutants`) is what catches it.
+
+## Hold-out test: PS/2
+
+Fixed before any PS/2 program was written. PS/2 is the keyboard and mouse
+port, and it was not considered when the ISA was designed. It differs from
+all eight protocols so far:
+
+- **The device drives the clock** in both directions, though the host is
+  the controller.
+- **Either side may start.** The device sends when it has a byte. The host
+  asks to send by holding the clock low.
+
+Two open-drain lines, CLK and DATA, pulled up:
+
+- **Device to host:** 11 bits, a start bit (0), 8 data bits least
+  significant first, an odd parity bit and a stop bit (1). The device
+  changes DATA while CLK is high, and the host reads it as CLK falls.
+- **Host to device:** the host holds CLK low for at least 100 µs, pulls DATA
+  low and lets CLK go. The device then clocks in 8 data bits, the parity bit
+  and the stop bit, reading each as CLK rises. It answers with an ACK,
+  holding DATA low for an 11th clock.
+
+The chip is frozen, so as for LIN there is no stage 2. PASS means rules 1,
+3, 4 and 5 above, plus every case below:
+
+- A Janus device sends to a Janus host, with a witness, bytes including 0x00
+  and 0xFF. An independent decoder reads every frame: start bit, data, odd
+  parity and stop bit. The clock runs between 10 and 16.7 kHz, each half
+  between 30 and 50 µs. The witness counts no violation.
+- A Janus host sends to a Janus device the same way. The decoder reads an
+  inhibit of at least 100 µs, the data, the parity, the stop bit and the
+  device's ACK.
+- A Janus host against a reference device, a keyboard that answers a reset
+  command (0xFF) with 0xFA and 0xAA. A Janus device against a reference host.
+- Both sides with a byte at once: the host wins, and the device's byte is
+  sent afterwards, whole.
+- A reference device whose clock runs at 10 kHz and at 16.7 kHz, read
+  correctly by a Janus host.
+- A host-to-device frame with no ACK is counted as a violation by the host.
+- The clock fits the chip: 1 µs ticks at 25 MHz through the prescaler.
+
+Out of scope:
+
+- **What the chip cannot do:** the parity bit is computed and checked by the
+  host, as it is for SWD.
+- **Also left out:**
+  - a host cutting off a device's frame part way through;
+  - resend requests and the command set;
+  - the electrical layer.
+
+Values taken from the IBM PS/2 Technical Reference, as commonly documented,
+to be checked against it: a clock of 10 to 16.7 kHz; an inhibit of at least
+100 µs; data valid as CLK falls (device to host) and as CLK rises (host to
+device); odd parity over the 8 data bits; the ACK on the 11th clock.
+
+As for the other eight, the program must then be proven whole in all three
+roles at once, with planted bugs that break the proof, and its harts
+replayed on the Verilog.
+
+### Hold-out result
+
+PASSES every pre-registered case, on the chip as it is. Run
+`python test_ps2.py`: 10 of 10. `protocols.ps2(half, div)` is 45
+instructions, with 2 role-dependent ones: the host's `choice` and the
+device's.
+
+Either side can start, from one loop of two short poll bits, about 26 µs in
+all:
+
+- **A bit on the clock, the host's:** 0 if it has a byte, holding the clock
+  low, and 1 otherwise.
+- **A bit on the data line, the device's:** its start bit (0) if it has a
+  byte and the clock was high, and 1 otherwise.
+
+Two things move every node out of the loop:
+
+- **A hold trap on the clock low for 104 µs** takes everyone to the host's
+  request, so the inhibit lasts over 100 µs.
+- **The data line seen low** takes everyone to the device's frame.
+
+The device drives the clock in both directions. The parity bit is the host
+software's: a sender's queue holds each byte and then an entry carrying its
+parity bit, and a receiver stores each byte and the parity bit it read.
+
+| Case | Result |
+|---|---|
+| Janus device to Janus host, with a witness, 8 bytes including 0x00 and 0xFF | the decoder reads every frame; clock halves 37 to 45 µs |
+| Janus host to Janus device | inhibit of 108 µs; data, parity, stop and ACK read |
+| Janus host against a reference keyboard | the reset is answered with 0xFA 0xAA, the LED command with 0xFA, and scan codes arrive |
+| Janus device against a reference host | three commands received and ACKed, four scan codes read |
+| Both with a byte at once | the host's goes first, then the device's, whole |
+| A keyboard at 10 kHz and at 16.7 kHz | read correctly |
+| No ACK | the host and the witness each count 1 per byte |
+| 1 µs ticks | `div` 24 at 25 MHz |
+
+Stress (`python test_ps2.py stress`): 200 random runs, all clean. They
+cover:
+
+- Janus nodes sending both ways at once;
+- a Janus host against keyboards at any clock half from 30 to 50 µs;
+- a Janus device against a reference host with random gaps.
+
+Planted bugs in the program (`python test_ps2.py mutants`): 12 of 12
+caught:
+
+- either `choice` removed;
+- the device ignoring a held clock;
+- each frame read on the wrong clock edge;
+- the request trap at 40 µs or at 300 µs;
+- no wait after the ACK;
+- a missing ACK not counted;
+- a byte stored by the wrong side;
+- the ACK sent by the host.
+
+Findings, all while writing the program:
+
+- **A listener lets go of a timed bit's pin.** The device first pulled the
+  data line low with `set` and then listened to a poll bit on that same
+  line, which released it. The poll bit is now the device's own.
+- **A slow poll misses a real keyboard.** The first loop polled every 240
+  µs, which is fine between Janus nodes, since they start on the poll. A
+  keyboard can start at any moment and reaches its first rising clock edge
+  about 35 µs after pulling the data line low. Only the reference keyboard
+  showed it. The loop is now about 26 µs.
+- **A device holds the data line low to the end of the ACK's clock.** The
+  host went back to `idle` while it was still low, and took the ACK for a
+  start bit. It now waits 64 µs, longer than any clock half.
+- **One bug in a reference device:** the reference host looked for the
+  device's first falling edge while its own inhibit still held the clock
+  low. It is fixed.
+
+Limits:
+
+- the parity bit is the host software's to compute and check;
+- a host cutting off a device's frame, resends and the command set are not
+  covered.
+
+Checks: every other model suite is unchanged, and `check_sync.py` finds
+PS/2's one `sync` bit inside the rule. The replay runs 848 harts on the
+Verilog tick for tick, PS/2's 22 among them. All 848 also pass after a
+restart and with the prescaler at 1, 2, 3 and 7, and the JavaScript port
+matches on all 848.

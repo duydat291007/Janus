@@ -174,10 +174,12 @@ def record(out_dir):
     import test_can
     import test_janus
     import test_lin
+    import test_ps2
     import test_onewire
     import test_swd
     import test_usb
-    modules = (test_janus, test_onewire, test_can, test_usb, test_adversary, test_swd, test_lin)
+    modules = (test_janus, test_onewire, test_can, test_usb, test_adversary, test_swd, test_lin,
+               test_ps2)
     for module in modules:
         module.Hart = RecHart
     test_usb.TRIALS, test_usb.RANDOM_PAYLOADS = 30, 5   # as the Verilog replay keeps it short

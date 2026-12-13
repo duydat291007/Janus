@@ -19,7 +19,7 @@ peripheral, or a witness that checks the traffic without driving anything.
 | `host/` | Host driver for a PC or a MicroPython board, with an example |
 | `fpga/` | The chip on a Digilent Basys 3: top level, USB-UART bridge, build and bring-up |
 | `demo/` | Janus Live (`demo/live/index.html`): the model in a browser, all seven protocols; and an older page that replays one recorded UART exchange |
-| `janus.py`, `protocols.py`, `encode.py` | The model, the eight protocol programs, and the assembler |
+| `janus.py`, `protocols.py`, `encode.py` | The model, the nine protocol programs, and the assembler |
 | `test_*.py`, `reference.py` | Model tests against independent reference devices |
 | `check_sync.py` | Static checker for the `sync` rule |
 | `rtl/` | Working copy of the chip, plus replay, proof and planted-bug tools |
@@ -76,7 +76,7 @@ Everything below was checked in simulation or by formal proof.
   cannot change what the hart does, and the other 2 need 4,096 bits after a
   fault. The host adds to the queue mid-run in the replay too, as it can on
   the chip.
-- All eight protocol programs are proven whole, each in all three roles at once:
+- The first eight protocol programs are proven whole, each in all three roles at once:
   a sender or controller, a receiver or target, and a witness. Each proof
   runs the program word for word on three real harts. 1-Wire is also proven
   at its real 1 us timing, with the prescaler set by the program itself.
@@ -195,6 +195,14 @@ Everything below was checked in simulation or by formal proof.
   The slave stores each identifier and answers only its own, the master
   stores every byte, and every hart counts a violation exactly when a frame
   ends with no response.
+- PS/2, the keyboard and mouse port, was a ninth hold-out on the frozen chip:
+  the device drives the clock in both directions, and either side may start
+  a byte. It passes every case fixed in advance, against an independent
+  reference keyboard and host: both directions, a reset answered with 0xFA
+  0xAA, both sides at once (the host wins), keyboards at 10 and 16.7 kHz,
+  and a missing ACK flagged. It is 45 instructions with 2 role-dependent,
+  and its 22 recorded harts match the Verilog tick for tick. The host
+  computes and checks the parity bit. It is not yet proven whole.
 - The chip around the harts is proven as well: the host port, program memory,
   hart registers, both queues, pin rotation and outputs, for any hart
   behaviour and a host that keeps the datasheet's timing. A monitor that
@@ -228,6 +236,7 @@ python test_can.py
 python test_usb.py
 python test_swd.py
 python test_lin.py
+python test_ps2.py
 python test_adversary.py
 python check_sync.py
 ```

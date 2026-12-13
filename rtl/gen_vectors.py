@@ -18,6 +18,7 @@ import test_adversary  # noqa: E402
 import test_usb  # noqa: E402
 import test_swd  # noqa: E402
 import test_lin  # noqa: E402
+import test_ps2  # noqa: E402
 from janus import RESTART, STOP, Hart  # noqa: E402
 
 
@@ -100,7 +101,7 @@ def main():
     out = sys.argv[1]
     os.makedirs(out, exist_ok=True)
     for module in (test_janus, test_onewire, test_can, test_usb, test_adversary, test_swd,
-                   test_lin):
+                   test_lin, test_ps2):
         module.Hart = RecHart
     test_usb.TRIALS, test_usb.RANDOM_PAYLOADS = 30, 5   # keeps the replay short
     test_adversary.STEP = 6
@@ -111,6 +112,7 @@ def main():
     cases += [(f.__name__, f, ()) for f in test_adversary.TESTS]
     cases += [(f.__name__, f, ()) for f in test_swd.TESTS]
     cases += [(f.__name__, f, ()) for f in test_lin.TESTS]
+    cases += [(f.__name__, f, ()) for f in test_ps2.TESTS]
     written = 0
     for name, fn, args in cases:
         RecHart.live = []

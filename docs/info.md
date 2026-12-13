@@ -11,7 +11,7 @@ address, trap configuration, open-drain mask and pin rotation, so the two can ru
 as a pair or as separate protocols. An internal loopback connects them with no
 external wiring.
 
-Programs for UART, SPI, I2C, 1-Wire, CAN base frames, LIN and SWD (ARM Serial Wire
+Programs for UART, SPI, I2C, 1-Wire, CAN base frames, LIN, PS/2 and SWD (ARM Serial Wire
 Debug) are in the project's assembler. CAN here has no error frames or automatic
 retransmission, so do not connect it to a shared CAN bus.
 
