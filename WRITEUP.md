@@ -1,17 +1,23 @@
 # AI Use and Engineering Responsibility
 
-I used Claude (Fable 5.2 and Opus 5.5) to write portions of this repository, including the Python reference model, the seven protocol programs, and the test benches.
+I used Claude (Fable 5.2 and Opus 5.5) to assist with portions of the implementation and test benches.
 
-I was responsible for the architectural decisions, engineering direction, and verification requirements of Janus. I chose to represent an entire bus conversation in a single program, with a role register determining whether the chip acts as a controller, peripheral, or passive witness. I selected the seven protocols (UART, SPI, I2C, 1-Wire, CAN, USB, and SWD) to exercise different aspects of the architecture, including asynchronous communication, clock synchronization, bidirectional signaling, arbitration, error detection, and timing constraints. I defined the scope of each implementation, established its acceptance criteria, and determined which behaviors belonged in hardware and which should remain programmable. Throughout development, I reviewed the generated implementations, evaluated test results, investigated discrepancies, and directed revisions until the design met the established requirements.
+My main design decision for Janus was to represent an entire bus conversation as a single program. A role register determines whether the chip operates as a controller, peripheral, or passive witness. This allows the same program to describe both sides of a transaction without requiring separate implementations for each role.
 
-Regardless of authorship, every implementation had to demonstrate its correctness through independent verification. Each protocol's acceptance criteria were established before its program was written. Every protocol was tested against independent reference devices and decoders. The Verilog was replayed tick for tick against the Python model across the protocol tests and 32,000 randomly generated programs. Formal proofs required both cover runs and deliberately introduced faults that demonstrated their ability to detect incorrect behavior. Of the 497 mutations mechanically introduced into the hart, 459 were detected, 36 were shown to have no observable effect, and the remaining two required 4,096 bits following a fault to become observable. The physical layout's netlist was also formally proven equivalent to the Verilog.
+I was responsible for the architecture, Python reference model, SystemVerilog and Verilog building blocks, and the seven protocol programs. I chose UART, SPI, I2C, 1-Wire, CAN, USB, and SWD because each presented a different engineering challenge. For example, UART required asynchronous timing, I2C introduced bidirectional signaling and clock synchronization, and CAN required arbitration and error detection. I also determined which operations needed dedicated hardware and which could be implemented through the programmable instruction set.
 
-These checks uncovered several genuine implementation errors in AI-generated code.
+Before implementing each protocol, I defined what it needed to accomplish and how its behavior would be tested. I used independent reference devices and decoders to check protocol correctness and compared the Verilog execution against the Python model tick by tick across the protocol tests and 32,000 randomly generated programs.
 
-- **CAN error detection.** The sender calculated its CRC using the bit it read back from the bus instead of the bit it intended to transmit. This allowed corrupted frames to pass verification. Injecting a single incorrect bit at every position revealed that 47 of 82 faults went undetected.
-- **Prescaler behavior.** The prescaler slowed only the hart's timer while the rest of the execution logic continued operating at the full clock rate. Differential replay exposed the discrepancy when 87 of 98 replayed harts failed.
-- **Receive queue synchronization.** Reading an empty receive queue could inadvertently discard a byte that arrived during the read operation. Simulation of the whole-chip formal verification harness exposed this race condition.
+I also wanted to establish whether the verification methods could actually catch implementation errors. Formal proofs included cover runs and deliberately introduced faults. Of the 497 mutations introduced into the hart, 459 were detected, 36 had no observable effect, and the remaining two became observable after 4,096 bits following a fault. The physical layout netlist was formally proven equivalent to the Verilog.
 
-Each issue was corrected and documented in [`KILL_TEST.md`](KILL_TEST.md), alongside the verification method that exposed it.
+During verification, I investigated several errors in AI-generated portions of the implementation.
 
-AI accelerated the implementation process, while I retained responsibility for the design decisions, verification methodology, interpretation of results, and final acceptance of the engineering work.
+- **CAN error detection:** The sender calculated its CRC using the bit sampled from the bus instead of the bit it intended to transmit. When a transmitted bit was corrupted, the sender could unknowingly incorporate that error into its own CRC. Injecting a single incorrect bit at every position showed that 47 of 82 faults went undetected.
+
+- **Prescaler behavior:** The prescaler slowed the hart's timer while the rest of the execution logic continued running at the original clock frequency. This explained why 87 of 98 replayed harts failed differential testing.
+
+- **Receive queue synchronization:** A byte arriving during a read from an empty receive queue could be discarded. This race condition surfaced when running the whole-chip formal verification harness in simulation.
+
+The corrections and the tests that exposed these errors are documented in [`KILL_TEST.md`](KILL_TEST.md).
+
+I reviewed AI-assisted code against the same acceptance criteria as the rest of the project and made the final decisions on architecture, implementation revisions, and verification.
