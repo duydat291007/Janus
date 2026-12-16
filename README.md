@@ -9,6 +9,7 @@ participant the chip plays. The same program can act as a controller, a
 peripheral, or a witness that checks the traffic without driving anything.
 
 https://github.com/user-attachments/assets/dbed01bc-6ad9-45be-b6ee-b49972f9c84a
+
 *Janus Live: nine protocols on one small programmable chip, each a program, running the chip's own model in the browser.*
 
 
