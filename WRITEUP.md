@@ -8,7 +8,7 @@ I was responsible for the architecture, Python reference model, SystemVerilog an
 
 Before implementing each protocol, I defined what it needed to accomplish and how its behavior would be tested. I used independent reference devices and decoders to check protocol correctness and compared the Verilog execution against the Python model tick by tick across the protocol tests and 32,000 randomly generated programs.
 
-I also wanted to establish whether the verification methods could actually catch implementation errors. Formal proofs included cover runs and deliberately introduced faults. Of the 497 mutations introduced into the hart, 459 were detected, 36 had no observable effect, and the remaining two became observable after 4,096 bits following a fault. The physical layout netlist was formally proven equivalent to the Verilog.
+I also wanted to establish whether the verification methods could actually catch implementation errors. Formal proofs included cover runs and deliberately introduced faults. Of the 497 mutations introduced into the hart, 459 were detected, 34 were formally proven to have no observable effect, and the remaining four do have an effect, but only in situations the tests never create. The physical layout netlist was formally proven equivalent to the Verilog.
 
 During verification, I investigated several errors in AI-generated portions of the implementation.
 
