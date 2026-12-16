@@ -72,10 +72,11 @@ Everything below was checked in simulation or by formal proof.
   programs against random wires. Each hart is also replayed again after a
   restart. The random programs reach every line of the hart the tests reach,
   and every line that can be reached. Of 497 simple bugs planted in the hart,
-  the tests and random programs together catch 459. Of the 38 left, 36
-  cannot change what the hart does, and the other 2 need 4,096 bits after a
-  fault. The host adds to the queue mid-run in the replay too, as it can on
-  the chip.
+  the tests and random programs together catch 459. Each of the 38 left goes
+  through a formal equivalence check against the real hart: 34 are proven
+  unable to change any output the chip reads, for all time, and 4 are shown,
+  with a trace, to differ only in ways the replays never exercise. The host
+  adds to the queue mid-run in the replay too, as it can on the chip.
 - All nine protocol programs are proven whole, each in all three roles at once:
   a sender or controller, a receiver or target, and a witness. Each proof
   runs the program word for word on three real harts. 1-Wire is also proven
@@ -258,6 +259,7 @@ bash div_replay.sh
 bash fuzz_run.sh 4000 1   # random programs nobody wrote, model against Verilog
 bash coverage.sh          # which lines of the hart the two replays reach
 python3 mutate_auto.py    # 499 bugs planted mechanically, and who catches them
+python3 equiv_hart.py     # the 38 nobody catches: 34 proven harmless, 4 shown to differ
 bash prove_ind.sh d4
 bash prove_uart.sh
 bash prove_spi.sh

@@ -3457,3 +3457,124 @@ simulation. They span three places:
   - a monitor that wants an inhibit of 110 µs, expects the parity bit
     inverted, wants clock halves of 40 µs, or expects a host frame's stop
     bit 0 or its ACK 1.
+
+## The hart bugs nothing catches, settled by proof
+
+Of the 497 hart bugs `rtl/mutate_auto.py` plants, the test vectors and the
+random programs catch 459. "Random programs against the Verilog" read the
+other 38 against the code and called 36 of them harmless. Reading is not
+proof, so each one now goes through a formal equivalence check.
+
+Claim: for each of the 38, either the changed hart does what the real one
+does, for all time, or there is a trace where they differ.
+
+`rtl/hart_equiv.sv` puts the real hart and the changed one side by side, both
+written from `rtl/janus_hart.v` by `rtl/equiv_hart.py` with output ports added
+that carry each register out. Every line of the source is kept. All inputs
+are shared and free on every tick:
+
+- the wires in, the open-drain mask, the role, the start address and the
+  address register;
+- the transmit queue's head;
+- the host's configuration writes, including the fault register;
+- a reset at any time after the first.
+
+The program is any 64 words. It may change only while the hart is held in
+reset, which is the chip's rule for loading. Power-on comes at step 0, then
+reset at step 1, as the chip holds a hart until its run bit is set.
+
+The miter claims, on every tick, that the outputs the chip reads are equal:
+
+- `oe`, and `ov` on the pins `oe` drives;
+- `pc` and `pc_sel`;
+- the queue strobes;
+- `push_data` with a push, and `push_data2` with a second-lane push;
+- `violations`, `arb_lost`, the state and the role.
+
+To make the claim inductive, the registers must be equal too, except where
+one is dead, that is, written before it is next read:
+
+- `prev` and the push data registers are always dead;
+- `seen` is dead outside SETTLE;
+- `val` is live in SYNC, and for the bit's owner in EDGE, MID and SETTLE;
+- `cur_mine`, `inserted` and `src_eff` are dead outside a timed bit;
+- `stuff_bit` is dead unless a stuff bit is pending;
+- `cnt` is dead outside the two clocked states that count;
+- `c_rs_pin` is dead while resync is off;
+- `ov_r` is dead on a pin that is not driven;
+- the stuffing run is dead while stuffing is off; while it is on, a run that
+  is not valid counts as a run of 0.
+
+Each copy also meets a few facts on its own that a hart can only break from
+a state it never reaches. A hart is never in POST or the clocked TOP state
+between ticks. The owner of a timed bit drives its pin from EDGE on. In
+SYNC the hart is not the owner. A pending stuff bit means the run is valid.
+
+The real hart against itself is proven equal. That checks the list of dead
+registers: one that is called dead but read would fail it. Building it found
+two faults in the miter itself:
+
+- the program first came from a free instruction word on every tick, and
+  the solver changed it in the middle of a bit;
+- a bounded search first counted any failed register claim as a difference.
+  Now only the outputs count.
+
+Each bug runs k-induction at depth 4. If that fails, a bounded search of 24
+ticks looks for an output that differs. The whole set takes about 6 minutes.
+
+### Results
+
+- **34 proven equal**, so they cannot change what the chip does:
+  - 16 power-on values that reset overwrites, or that stay dead until
+    written;
+  - two changes to `fired` inside `fire`, which nothing reads after it, and
+    `fire_to`, which is read only when a trap sets it;
+  - the keep counter counting up. It is proven with its own relation: the
+    changed count is the real one negated, as 8 reaches 0 in 8 steps either
+    way;
+  - 3 changes to the run state when stuffing is set up, and `run_valid` set
+    again when a stuff bit ends;
+  - `ov` left set by reset, which matters only on a driven pin;
+  - `partial` cleared again in the clocked gap;
+  - the clock `level` left as it is, twice: it still holds the value set
+    when the waiting state was entered;
+  - 4 stuff-bit flags left set when a bit jumps away;
+  - the pc step on an undefined opcode, 2 bugs, proven under the assumption
+    that every word has a defined opcode, 0 to 9. The assembler writes no
+    other.
+- **4 differ, each with a trace:**
+  - power-on not setting the state and the role (line 444). While the hart
+    is held after power-on, the host's debug frame shows a state and role
+    that are not yet set. From the first reset on, the two are the same.
+  - reset not clearing the CRC and the run state (line 479). A program
+    starts a CRC, the host resets the hart, and the next program checks a
+    CRC it never started. The real hart sees 0, the changed one the old
+    CRC, and counts a violation.
+  - the adversary fault staying armed after it fires (line 749, 2 bugs).
+    Once the fault fires, the host rewrites the fault register while the
+    hart runs, and the changed hart fires again on the next owned bit. It
+    would also fire again once its count wraps, after 4,096 more owned bits.
+
+None of the four is a bug in the hart; each is a bug planted in it that the
+replays cannot see. The replays read the debug frame only while a hart runs,
+never start a CRC in one program and check it in the next, and never
+rewrite the fault register mid-run. The earlier reading had two of these
+wrong: lines 444 and 479 were among the 36 called harmless.
+
+A sample of the bugs the replays do catch shows that the miter can see a
+difference: every 16th of the 459, 29 bugs. None is proven equal, and each
+gives a trace where an output differs within 8 ticks.
+
+So every one of the 497 hart bugs that compile is accounted for. 459 are
+caught by the replays, 34 are proven unable to change what the chip does,
+and 4 differ only in ways the replays never exercise.
+
+### Limits
+
+- **Two copies of one hart, not the chip.** The miter takes the hart's
+  inputs free, within the chip's rules for power-on, reset and loading. The
+  chip proof shows the chip around the harts keeps those rules.
+- **Two of the 34 need an assumption:** every instruction word has a defined
+  opcode.
+- **The 4 differences are bounded traces.** They show the bugs can be seen.
+  They do not say what else the bugs do.

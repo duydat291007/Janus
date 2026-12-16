@@ -69,6 +69,7 @@ echo "--- prescaler cover"; PRESCALE_TASK=cover timeout 1800 bash prove_prescale
 echo "--- random programs on the Verilog"; bash fuzz_run.sh 4000 1 2>&1 | tail -1
 echo "--- hart coverage"; bash coverage.sh "$OUT/fuzz/vec" 2>&1 | sed -n '/lines with coverage points/,$p'
 echo "--- automatic hart bugs"; python3 mutate_auto.py "$OUT/fuzz/vec" 2>&1 | grep -E "^(SURVIVED|bugs)"
+echo "--- hart bugs left, by equivalence proof"; python3 equiv_hart.py all 2>&1 | grep -E "UNEXPECTED|summary"
 echo "--- UART proof"; timeout 2400 bash prove_uart.sh 2>&1 | grep -E "DONE" | sed 's/.*\] *//' | cut -c1-40
 echo "--- UART harness simulation"; bash sim_uart.sh 2>&1 | tail -3
 L="$HOME/janus-tools/build/ind"
