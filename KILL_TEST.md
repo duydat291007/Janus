@@ -3578,3 +3578,27 @@ and 4 differ only in ways the replays never exercise.
   opcode.
 - **The 4 differences are bounded traces.** They show the bugs can be seen.
   They do not say what else the bugs do.
+
+## Tapeout runs
+
+The chip as of commit f2488cb, with the `keep` flag and the host readback
+frame, passed the full Tiny Tapeout flow: layout, precheck and gate-level
+test. Since then the I2C and USB programs, which a host loads at run time, the
+proofs and the documents have changed, and so has one thing in the chip: a hart no
+longer counts a line as held while it pulls the line away itself, which the
+CAN proof showed was needed. That chip was laid out locally with the same
+flow, at a placement density of 40% instead of 45% so that it routes in
+normal time, with clean checks and the gate-level test passing. On GitHub,
+at fb666c7, it passed the full Tiny Tapeout flow: layout in 1 h 55 min,
+precheck and gate-level test, and again at 0e32b0b. Since then the chip has
+changed once more: a read of an empty receive queue no longer pops a byte
+that arrives during the read, which the whole-chip proof found. That chip
+was laid out locally with the same flow: clean DRC, antenna and LVS, setup
+slack 12.79 ns and hold slack 0.110 ns, and at 3cf8db2 it passed the full
+flow on GitHub. Since then the receive queue takes a hart's bytes oldest
+first and flags one it has no room for, where a witness made an owner could
+make it lose or reorder one; proving the hart's side of the chip proof found
+it. That chip was laid out locally: clean DRC and LVS, one antenna violation
+at 1.03 times the limit, setup slack 12.87 ns and hold slack 0.107 ns, and at
+2c57a0c it passed the full flow on GitHub, layout in 3 h 24 min. The chip has
+not changed since.
