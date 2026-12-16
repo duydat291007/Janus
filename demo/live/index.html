@@ -5,6 +5,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Janus Live</title>
+<meta name="claude:search" content="An interactive simulator of a small programmable protocol chip. Pick one of nine serial protocols (UART, SPI, I2C, 1-Wire, CAN, USB, SWD, LIN, PS/2), choose an example, edit what each device sends, break a bit and run it. The bus wires are drawn as logic analyser traces beside the program listing, like a browser bus simulator.">
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Sans+Condensed:wght@600;700&display=swap">
@@ -479,7 +480,8 @@ function frame(now) {
   acc += (now - lastFrame) * Number($("speed").value) / 100;   // ticks per 100 ms at speed 1
   lastFrame = now;
   const n = Math.floor(acc);
-  if (n) { acc -= n; tick = Math.min(sim.ticks - 1, tick + n); show(); }
+  // The first frame can be stamped a little before the click: never step back.
+  if (n > 0) { acc -= n; tick = Math.min(sim.ticks - 1, tick + n); show(); }
   if (tick >= sim.ticks - 1) { playing = false; $("play").textContent = "Play"; return; }
   requestAnimationFrame(frame);
 }
