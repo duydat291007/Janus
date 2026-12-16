@@ -70,8 +70,9 @@ other over UART, inside the chip and across a real FPGA pin, with no
 violations. See `fpga/README.md`.
 Everything below was checked in simulation or by formal proof.
 
-- UART, SPI, I2C, 1-Wire and CAN base frames run end to end through the host port,
-  and 1-Wire also at real 1 us timing using the prescaler.
+- UART, SPI, I2C, 1-Wire, CAN base frames and USB OUT transactions run end to
+  end through the host port, and 1-Wire also at real 1 us timing using the
+  prescaler.
 - The Verilog matches the Python model tick for tick, and clock for clock with
   the prescaler set. It matches on the test programs and on 32,000 random
   programs against random wires. Each hart is also replayed again after a
@@ -165,6 +166,23 @@ Everything below was checked in simulation or by formal proof.
   specification asks for two; and the host gave up on a handshake after 17 bit
   times, not 18. The device now tells a data packet by its PID, still within 48
   instructions.
+- A seventh protocol is proven whole, in all three roles at once: SWD, ARM's
+  two-wire debug port, a host, a target and a witness, for any half period from
+  7 ticks, any load address and any bytes queued at any time. It covers what
+  the others do not use: a program with no role-dependent instruction, since
+  every party reads each host byte off the wire and treats it as a request only
+  when its start and stop bits say so; a turnaround in which the data line
+  changes hands; and a data phase whose direction comes from the request's RnW
+  bit. The target and the witness take the host's path, every branch the same
+  way, each bit is driven by its owner alone and read by all three as sent, a
+  monitor reads each bit as SWCLK rises with SWDIO steady across the edge, and
+  every transaction is as long as the specification says. Every hart counts a
+  violation exactly for an acknowledgement that starts with 1 and is not OK,
+  which is what the pull-up gives when no target answers. Building it showed
+  SWDIO had to be open-drain: as push-pull, the two sides overlapped for 2
+  ticks at every handover. It is 48 instructions. The Janus target answers each
+  request from its queue, as a script, does not check a request's parity, and
+  has not debugged a real chip.
 - Another unbounded proof covers timed bits, `sync`, stuffing, CRC, NRZI,
   the pin pair and break bits for every program in that subset: the two harts
   stay in step, the listener reads what the owner sent, and neither counts a
