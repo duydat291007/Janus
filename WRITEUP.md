@@ -2,6 +2,7 @@
 For the engineering work, I used Claude (Fable 5.2 and Opus 5.5) only to develop the Python reference model and parts of the testbench. I designed the Janus architecture, wrote the SystemVerilog and Verilog building blocks, and implemented all nine protocol programs. I wrote the rest of the testbench, reviewed the AI-assisted code, and ran the verification checks.
 
 **Design decisions**
+
 I designed Janus so that one program describes an entire bus transaction. A role register determines whether the chip initiates the exchange as a controller, responds as a peripheral, or observes the bus as a passive witness. This lets me describe both sides of the transaction once and change roles without rewriting the program.
 
 I chose UART, SPI, I2C, 1-Wire, CAN, USB, SWD, LIN, and PS/2 to exercise different aspects of the design. UART required precise asynchronous timing, I2C required bidirectional signaling and clock synchronization, and CAN required arbitration and error detection. For each protocol, I decided which operations needed dedicated hardware and which I could implement with the programmable instruction set.
@@ -9,6 +10,7 @@ I chose UART, SPI, I2C, 1-Wire, CAN, USB, SWD, LIN, and PS/2 to exercise differe
 I implemented LIN and PS/2 after freezing the hardware design for tapeout. Both ran without any changes to the RTL, which showed that the existing instruction set could support two new protocols.
 
 **Verification against the specification**
+
 Before implementing each protocol, I defined the expected behavior and how I would test it. I checked bus traffic against independent reference devices and decoders because the RTL and Python model could share the same misunderstanding of a protocol. I also compared Verilog execution with the Python model tick by tick across the protocol tests and 32,000 randomly generated programs.
 
 I formally verified each of the nine protocol programs with three harts running simultaneously, one for each role. I also verified the surrounding chip logic, including the host interface, program memory, registers, and queues.
@@ -18,6 +20,7 @@ I used cover runs to confirm that the scenarios under test were reachable. I the
 After physical layout, I formally proved that the resulting netlist was equivalent to the Verilog RTL.
 
 **Hardware testing**
+
 I implemented Janus on a Digilent Basys 3 FPGA. I loaded a program over USB-UART and read it back word for word. I then verified that two harts could exchange the message “Janus” over UART, both internally and through a physical FPGA pin.
 
 **Errors I found and fixed**
